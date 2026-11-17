@@ -1,0 +1,6 @@
+# gplc build output
+*.o
+/build/
+# TLC model-checker output
+tla/states/
+**/*.local

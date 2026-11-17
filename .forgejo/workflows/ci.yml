@@ -1,0 +1,19 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: nixos-amd64
+    container:
+      image: code.sbclab.net/alex/prolog-utilities-ci:latest
+      credentials:
+        username: ci_sbc
+        password: ${{ secrets.PAT }}
+
+    steps:
+      - uses: https://code.sbclab.net/actions/forgejo_checkout@v4
+      - run: mkdir -p build && gplc -o build/check scripts/check.pl && build/check

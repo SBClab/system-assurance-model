@@ -28,11 +28,10 @@ The project aims to connect what a system is supposed to be, what infrastructure
 
 | Technology | Responsibility |
 |---|---|
-| **TLA+ / TLC** | Formal specification and model checking of system behaviour, safety and liveness properties |
-| **SWI-Prolog** | Knowledge representation, dependency reasoning, policy evaluation and constraint analysis |
+| **TLA+ / TLC** | Formal specification and model checking of system behaviour, safety and liveness properties. TLC comes from the vendored `ext/tla2tools.jar` and needs a Java runtime |
+| **GNU Prolog** | Implementation basis: knowledge representation, dependency reasoning, policy evaluation, constraint analysis, and the CLI, collectors and adapters, compiled to native binaries with `gplc` |
 | **OpenTofu / Terraform** | Infrastructure as Code and planned-state extraction |
 | **Kubernetes** | Workload and cluster state integration |
-| **Python** | Collectors, adapters, normalization and orchestration |
 | **OpenSSH** | Restricted remote observation of Linux and FreeBSD hosts |
 | **Prometheus / Grafana** | Optional telemetry integration and operational visualization |
 
@@ -49,6 +48,17 @@ The model distinguishes three representations of the system:
 These representations are reconciled into a canonical, versioned data model.
 
 Each observation should retain its provenance, timestamp, source and quality. Facts are classified as declared, observed, derived, assumed or unknown. Missing information must not silently be interpreted as a healthy state or as proof that something does not exist.
+
+### Engine and System Repositories
+
+This repository is the **generic assurance engine**. It contains no production facts, hostnames or credentials. Each modeled system lives in its **own repository** (named `sam-<system>`), which holds that system's infrastructure declarations, Prolog facts and policies, TLA+ compositions, validation profiles and selected sanitized observations.
+
+- A versioned **system manifest** (`system.yaml`) identifies the system, the engine version it needs and its entry points. The engine validates it before any reasoning or verification starts.
+- A system repository **pins the engine as a git submodule** at `engine/`. The engine never references system repositories.
+- The same engine version can validate any number of systems without modification, and each system has independent versioning and access control.
+- Every validation result records the engine and system revisions it used.
+
+See [docs/architecture/repositories.md](docs/architecture/repositories.md) for ownership boundaries and the system repository layout. `SBC/sam-test1` is the first test system repository.
 
 ### Main Components
 
@@ -124,3 +134,5 @@ The initial focus is on producing a reliable model and trustworthy validation re
 ## Project Status
 
 This project is under active design and initial implementation. Components, interfaces and supported integrations will evolve as the canonical model and validation architecture mature.
+
+The repository structure, build and test workflow are documented in [docs/development.md](docs/development.md).
