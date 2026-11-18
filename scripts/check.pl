@@ -6,7 +6,8 @@
 % Tests: every zero-arity predicate named test_* in tests/test_*.pl is a test
 % and passes if it succeeds. Sources under src/ and prolog/ are loaded first.
 
-source_dirs([src, 'prolog/generic', 'prolog/libraries']).
+source_dirs([src, 'prolog/generic', 'prolog/libraries', 'collectors/common', 'collectors/linux',
+             'collectors/freebsd', 'collectors/darwin']).
 
 pl_files(Dir, Prefix, Path) :-
     directory_files(Dir, Fs),
@@ -60,7 +61,13 @@ run :-
 % pl_regexp libraries; a static reference makes gplc link those library objects.
 link_libraries :- from_json(_, _), to_json(_, _), pl_regexp(_, _, _).
 
-% An uncaught error must fail the run.
-main :- catch(run, E, (format("fatal: ~w~n", [E]), halt(1))).
+% An uncaught error or a failing step (a source or test file that does not load)
+% must fail the run, never drop into the interactive toplevel.
+main :-
+    (   catch(run, E, (format("fatal: ~w~n", [E]), halt(1)))
+    ->  true
+    ;   format("fatal: could not load the sources or tests~n", []),
+        halt(1)
+    ).
 
 :- initialization(main).

@@ -1,0 +1,7 @@
+/dev/ada0p3 / ufs rw 1 1
+devfs /dev devfs rw 0 0
+tank/ROOT/default /tank zfs rw 0 0
+/dev/nda0p1 /fast ufs rw 2 2
+/dev/md0 /tmp ufs rw 0 0
+procfs /proc procfs rw 0 0
+/dev/ada0p3 /jail/web-data nullfs rw 0 0

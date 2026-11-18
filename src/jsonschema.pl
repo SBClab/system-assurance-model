@@ -150,6 +150,8 @@ sv_type_ok(object, json(_)).
 sv_type_ok(array, I) :- is_list(I).
 sv_type_ok(number, I) :- number(I).
 sv_type_ok(integer, I) :- integer(I).
+% an integer beyond max_integer of a 32-bit GNU Prolog is a float without fraction
+sv_type_ok(integer, I) :- float(I), I =:= float_integer_part(I).
 sv_type_ok(boolean, true).
 sv_type_ok(boolean, false).
 sv_type_ok(null, null).

@@ -1,0 +1,6 @@
+Module                  Size  Used by
+selfowner              32768  -2
+shiftfs                32768  -2
+rosetta                12288  -2
+grpcfuse               12288  -2
+fakeowner             135168  -2

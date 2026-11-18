@@ -1,0 +1,6 @@
+Architecture:        x86_64
+CPU(s):              2
+Model name:          Test CPU
+Thread(s) per core:  1
+Core(s) per socket:  2
+Socket(s):           1

@@ -1,0 +1,55 @@
+% collector_cli.pl: the `sam-collect` command line (issue #6, docs/architecture/collector-interface.md).
+%
+%   sam-collect [--host-id host:NAME] [--capture DIR | --replay DIR]
+%   sam-collect --version | --help
+%
+% Prints one canonical snapshot (JSON, schema 1.0) of this machine's hardware
+% inventory on standard output. The collector only runs the read-only commands of
+% its allowlist. Exit codes: 0 complete, 1 snapshot printed but a required
+% command failed (see standard error), 2 usage error or no snapshot possible.
+% --capture DIR additionally stores the raw output of every command in DIR (the
+% format of the parser test fixtures); DIR is the only thing the collector writes.
+% --replay DIR runs no command: it reads the output stored by --capture and produces
+% the snapshot of the host it was captured on (offline analysis, parser tests).
+
+% collector_cli(+Args, -ExitCode, -Stderr): the snapshot or help text goes to standard output,
+% written as it is produced (see collector_json.pl).
+collector_cli(Args, Code, Err) :-
+    catch(once(collector_cli_(Args, Code, Err)), E, collector_cli_error(E, Code, Err)).
+
+collector_cli_error(error(collector_fatal(Msg), _), 2, Err) :- !,
+    format_to_atom(Err, 'sam-collect: ~w~n', [Msg]).
+collector_cli_error(E, 2, Err) :-
+    format_to_atom(Err, 'sam-collect: internal error: ~w~n', [E]).
+
+collector_cli_(['--help'], 0, '') :- !, collector_usage(Usage), write(Usage).
+collector_cli_(['--version'], 0, '') :- !,
+    collector_version(V),
+    format('sam-collect ~w~n', [V]).
+collector_cli_(Args, Code, Err) :-
+    collector_options(Args, Options, Runner), !,
+    collector_collect(Options, Runner, Snapshot, Errors),
+    collector_write_json(user_output, Snapshot), nl(user_output),
+    collector_error_lines(Errors, Err),
+    (   member(error(_, _, required, _, _), Errors) -> Code = 1 ; Code = 0 ).
+collector_cli_(_, 2, Usage) :- collector_usage(Usage).
+
+collector_usage('usage: sam-collect [--host-id host:NAME] [--capture DIR | --replay DIR]\n       sam-collect --version | --help\n').
+
+% collector_options(+Args, -Options, -Runner)
+collector_options(Args, Options, Runner) :- collector_options_(Args, [], Options, real, Runner).
+
+collector_options_([], O, O, R, R).
+collector_options_(['--host-id', Id|T], O0, O, R0, R) :- !,
+    atom_concat('host:', _, Id),
+    collector_options_(T, [host_id(Id)|O0], O, R0, R).
+collector_options_(['--capture', Dir|T], O0, O, _, R) :- !,
+    collector_options_(T, O0, O, capture(Dir), R).
+collector_options_(['--replay', Dir|T], O0, O, _, R) :- !,
+    collector_options_(T, O0, O, fixture(Dir), R).
+
+collector_error_lines([], '').
+collector_error_lines([error(_, Line, Required, Kind, Detail)|T], Err) :-
+    format_to_atom(L, 'sam-collect: ~w: ~w: ~w, ~w~n', [Required, Line, Kind, Detail]),
+    collector_error_lines(T, Rest),
+    atom_concat(L, Rest, Err).

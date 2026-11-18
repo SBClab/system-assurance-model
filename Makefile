@@ -1,11 +1,14 @@
 # Build, check and containers. Plain make, portable to GNU make and BSD make
-# (the engine targets Linux and FreeBSD): no GNU extensions, targets are phony.
+# (the engine targets Linux and FreeBSD): no GNU extensions, targets are phony. BSD make
+# runs recipes with sh -e: a command that is expected to fail needs `|| ...`.
 #
 #   make            build build/sam
 #   make check      lint and run all tests (same as CI)
 #   make sam-test   build sam and test the binary on the fixtures
+#   make collect    build build/sam-collect (the hardware inventory collector)
+#   make collect-test  build both and test sam-collect: fixture replay, this machine
 #   make embed      regenerate src/sam_schema_data.pl after a schema change
-#   make docker-check | docker-sam | docker-sam-test | docker-embed
+#   make docker-check | docker-sam | docker-sam-test | docker-collect | docker-collect-test | docker-embed
 #                   the same inside the prolog-utilities image; the binaries get the
 #                   suffix -docker (build/sam-docker, build/check-docker, ...) so they
 #                   coexist with the native ones
@@ -23,8 +26,9 @@ SUFFIX ?=
 LIBS = $(PLLIB)/libpltoolbox-$$(uname -s).a $(PLLIB)/libplregexp-$$(uname -s).a
 
 SAM = build/sam$(SUFFIX)
+COLLECT = build/sam-collect$(SUFFIX)
 
-.PHONY: all sam sam-test check embed clean docker-check docker-sam docker-sam-test docker-embed
+.PHONY: all sam sam-test collect collect-test check embed clean docker-check docker-sam docker-sam-test docker-collect docker-collect-test docker-embed
 
 all: sam
 
@@ -32,11 +36,15 @@ sam:
 	mkdir -p build
 	$(GPLC) -o $(SAM) scripts/sam_main.pl src/*.pl $(LIBS)
 
+collect:
+	mkdir -p build
+	$(GPLC) -o $(COLLECT) scripts/collect_main.pl src/*.pl collectors/*/*.pl $(LIBS)
+
 # Black-box test of the compiled binary: exit codes and output on the fixtures.
 # (The unit tests of src/sam.pl are in tests/test_cli.pl, run by `make check`.)
 sam-test: sam
 	@fail=0; \
-	expect() { want=$$1; shift; "$$@" >/dev/null 2>&1; rc=$$?; \
+	expect() { want=$$1; shift; rc=0; "$$@" >/dev/null 2>&1 || rc=$$?; \
 	  if [ $$rc -eq $$want ]; then echo "ok   [$$want] $$*"; \
 	  else echo "FAIL [exit $$rc, want $$want] $$*"; fail=1; fi; }; \
 	for f in examples/minimal-snapshot.json examples/reference-infrastructure.json \
@@ -48,11 +56,36 @@ sam-test: sam
 	expect 2 $(SAM); \
 	expect 2 $(SAM) validate model examples/does-not-exist.json; \
 	expect 2 $(SAM) validate bogus examples/minimal-snapshot.json; \
-	out=$$($(SAM) validate model examples/invalid/duplicate-id.json --format json); \
+	out=$$($(SAM) validate model examples/invalid/duplicate-id.json --format json) || true; \
 	case $$out in \
 	  '{"valid":false,'*) echo "ok   json output of an invalid snapshot";; \
 	  *) echo "FAIL json output: $$out"; fail=1;; \
 	esac; \
+	exit $$fail
+
+# Black-box test of sam-collect: the fixtures are replayed (no command runs) and must
+# give valid snapshots; then this machine is collected for real and the capture of that
+# run, replayed, must give the identical snapshot.
+collect-test: sam collect
+	@fail=0; \
+	expect() { want=$$1; shift; rc=0; "$$@" >/dev/null 2>&1 || rc=$$?; \
+	  if [ $$rc -eq $$want ]; then echo "ok   [$$want] $$*"; \
+	  else echo "FAIL [exit $$rc, want $$want] $$*"; fail=1; fi; }; \
+	expect 0 $(COLLECT) --version; expect 0 $(COLLECT) --help; \
+	expect 2 $(COLLECT) --bogus; expect 2 $(COLLECT) --host-id notahostid; \
+	expect 2 $(COLLECT) --replay tests/fixtures/does-not-exist; \
+	for d in tests/fixtures/*/; do \
+	  expect 0 $(COLLECT) --replay $$d; \
+	  $(COLLECT) --replay $$d > build/replay.json 2>/dev/null; \
+	  expect 0 $(SAM) validate model build/replay.json; \
+	done; \
+	rm -rf build/collect-capture; \
+	rc=0; $(COLLECT) --capture build/collect-capture > build/real.json 2>build/real.err || rc=$$?; \
+	if [ $$rc -le 1 ]; then echo "ok   [$$rc] collect this machine"; else echo "FAIL [exit $$rc] collect this machine"; cat build/real.err; fail=1; fi; \
+	expect 0 $(SAM) validate model build/real.json; \
+	$(COLLECT) --replay build/collect-capture > build/real-replay.json 2>/dev/null || true; \
+	if cmp -s build/real.json build/real-replay.json; then echo "ok   replay of the capture equals the collection"; \
+	else echo "FAIL replay of the capture differs from the collection"; fail=1; fi; \
 	exit $$fail
 
 check:
@@ -84,6 +117,12 @@ docker-sam:
 
 docker-sam-test:
 	$(DOCKER) sam-test SUFFIX=-docker
+
+docker-collect:
+	$(DOCKER) collect SUFFIX=-docker
+
+docker-collect-test:
+	$(DOCKER) collect-test SUFFIX=-docker
 
 docker-embed:
 	$(DOCKER) embed SUFFIX=-docker

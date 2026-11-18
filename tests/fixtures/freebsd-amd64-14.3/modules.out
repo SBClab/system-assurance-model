@@ -1,0 +1,30 @@
+Id Refs Address                Size Name
+ 1  101 0xffffffff80200000  1f415b0 kernel
+ 2    1 0xffffffff82142000   5e9328 zfs.ko
+ 3    1 0xffffffff8272c000    90650 pf.ko
+ 4    1 0xffffffff827bd000   11d718 if_re.ko
+ 5    1 0xffffffff828dc000    17298 if_atlantic.ko
+ 6    1 0xffffffff83220000     3560 fdescfs.ko
+ 7    1 0xffffffff83224000     21dc nmdm.ko
+ 8    1 0xffffffff83400000   33e438 vmm.ko
+ 9    1 0xffffffff83227000     3390 acpi_wmi.ko
+10    1 0xffffffff8322b000     3220 intpm.ko
+11    1 0xffffffff8322f000     2178 smbus.ko
+12    1 0xffffffff83232000    30b08 linux.ko
+13    4 0xffffffff83263000     c2a8 linux_common.ko
+14    1 0xffffffff83270000    2de48 linux64.ko
+15    1 0xffffffff8329e000     2278 pty.ko
+16    1 0xffffffff832a1000     73c0 linprocfs.ko
+17    1 0xffffffff832a9000     440c linsysfs.ko
+18    1 0xffffffff832ae000     7798 if_bridge.ko
+19    1 0xffffffff832b6000     60e0 bridgestp.ko
+20    1 0xffffffff832bd000     85a0 if_ure.ko
+21    1 0xffffffff832c6000     3190 uether.ko
+22    1 0xffffffff832ca000    28450 ipfw.ko
+23    1 0xffffffff832f3000     2a80 mac_ntpd.ko
+24    1 0xffffffff832f6000     4850 nullfs.ko
+25    1 0xffffffff832fb000     52a4 if_epair.ko
+26    1 0xffffffff83301000     3360 uhid.ko
+27    1 0xffffffff83305000     3360 wmt.ko
+28    1 0xffffffff83309000     3160 amdtemp.ko
+29    1 0xffffffff8330d000     2138 amdsmn.ko

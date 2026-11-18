@@ -1,0 +1,60 @@
+% collector_darwin.pl: macOS inventory, minimal (issue #6, docs/collectors/macos.md).
+%
+% macOS is not a target of the ticket; this exists so the collector runs where the
+% engine is developed. It reports the OS, kernel, processor, memory and network
+% interfaces. Everything else is `unknown` ("not collected on darwin"), never absent.
+
+collector_darwin_command(uname, 'uname -s; uname -r; uname -m; uname -v', required).
+collector_darwin_command(sw_vers, 'sw_vers', optional).
+collector_darwin_command(sysctl, 'sysctl -i hw.model hw.machine machdep.cpu.brand_string hw.physicalcpu hw.logicalcpu hw.memsize', required).
+collector_darwin_command(nics, 'ifconfig -a', optional).
+collector_darwin_command(ports, 'networksetup -listallhardwareports', optional).
+
+collector_darwin_key_source(os_name, sw_vers).
+collector_darwin_key_source(os_version, sw_vers).
+collector_darwin_key_source(kernel_name, uname).
+collector_darwin_key_source(kernel_release, uname).
+collector_darwin_key_source(kernel_version, uname).
+collector_darwin_key_source(architecture, uname).
+
+collector_darwin_category(network_interface, [nics]).
+
+collector_darwin_parse(uname, T, I) :- collector_posix_uname(T, I).
+collector_darwin_parse(sw_vers, T, I) :- collector_darwin_sw_vers(T, I).
+collector_darwin_parse(sysctl, T, I) :- collector_darwin_sysctl(T, I).
+collector_darwin_parse(nics, T, I) :- collector_bsd_ifconfig(T, I).
+collector_darwin_parse(ports, T, I) :- collector_darwin_ports(T, I).
+
+% sw_vers: "ProductName:  macOS", "ProductVersion:  26.1", "BuildVersion:  25B78"
+collector_darwin_sw_vers(Lines, Items) :-
+    findall(K-V, ( member(L, Lines), collector_kv(L, 58, K, V) ), Pairs),
+    memberchk('ProductName'-_, Pairs),
+    memberchk('ProductVersion'-_, Pairs),
+    findall(host(Key, V), ( member(Key-K, [os_name-'ProductName', os_version-'ProductVersion',
+                                           os_build-'BuildVersion']), memberchk(K-V, Pairs) ), Items).
+
+collector_darwin_sysctl(Text, [cpu(CpuProps), memory(MemProps)|Host]) :-
+    collector_bsd_sysctl(Text, Pairs),
+    Pairs \== [],
+    findall(P, collector_darwin_cpu_prop(Pairs, P), CpuProps),
+    findall(size_bytes=B, ( memberchk('hw.memsize'-B, Pairs), collector_whole(B) ), MemProps),
+    findall(host(system_product, M), memberchk('hw.model'-M, Pairs), Host).
+
+collector_darwin_cpu_prop(Pairs, model=M) :- memberchk('machdep.cpu.brand_string'-M, Pairs).
+collector_darwin_cpu_prop(Pairs, architecture=A) :- memberchk('hw.machine'-A, Pairs).
+collector_darwin_cpu_prop(Pairs, cores=C) :- memberchk('hw.physicalcpu'-C, Pairs), integer(C).
+collector_darwin_cpu_prop(Pairs, threads=T) :- memberchk('hw.logicalcpu'-T, Pairs), integer(T).
+collector_darwin_cpu_prop(Pairs, platform_data=json(Obj)) :-
+    findall(K=V, member(K-V, Pairs), Obj).
+
+% networksetup -listallhardwareports: "Hardware Port: Wi-Fi" then "Device: en0"
+collector_darwin_ports(Lines, Items) :-
+    collector_darwin_port_lines(Lines, none, Items).
+
+collector_darwin_port_lines([], _, []).
+collector_darwin_port_lines([L|T], Port, Items) :-
+    (   collector_kv(L, 58, 'Hardware Port', P) -> collector_darwin_port_lines(T, P, Items)
+    ;   collector_kv(L, 58, 'Device', Dev), Port \== none, collector_has(Port, 'Wi-Fi')
+    ->  Items = [nic(Dev, [wireless=true])|Rest], collector_darwin_port_lines(T, none, Rest)
+    ;   collector_darwin_port_lines(T, Port, Items)
+    ).

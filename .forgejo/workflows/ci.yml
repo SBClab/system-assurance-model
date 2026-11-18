@@ -22,3 +22,7 @@ jobs:
         run: make sam-test
         env:
           PLLIB: /home/user/lib/gprolog
+      - name: build sam-collect and test the binary
+        run: make collect-test
+        env:
+          PLLIB: /home/user/lib/gprolog

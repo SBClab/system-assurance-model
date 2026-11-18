@@ -1,0 +1,27 @@
+Geom name: nda0
+Providers:
+1. Name: nda0
+   Mediasize: 2048408248320 (1.9T)
+   Sectorsize: 4096
+   Mode: r7w7e20
+   descr: KINGSTON SKC3000D2048G
+   lunid: 5000000000000001
+   ident: SERIAL-NDA0
+   rotationrate: 0
+   fwsectors: 0
+   fwheads: 0
+
+
+Geom name: ada0
+Providers:
+1. Name: ada0
+   Mediasize: 8001563222016 (7.3T)
+   Sectorsize: 512
+   Stripesize: 4096
+   Stripeoffset: 0
+   Mode: r2w2e4
+   descr: ST8000DM004-2U9188
+   lunid: 5000000000000001
+   ident: SERIAL-ADA0
+   rotationrate: 5400
+   fwsectors: 63

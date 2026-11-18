@@ -1,0 +1,75 @@
+# Linux collector
+
+Implements the [collector interface](../architecture/collector-interface.md) for Linux, in `collectors/linux/collector_linux.pl`. Everything it runs is read-only and runs as an unprivileged user.
+
+## Commands
+
+`Required` commands decide the exit code (see the interface document); a failed optional command is recorded and its facts are unknown.
+
+| Name | Command line | Required | Provides |
+|---|---|---|---|
+| `uname` | `uname -s; uname -r; uname -m; uname -v` | yes | kernel name, release, version, architecture |
+| `os_release` | `cat /etc/os-release \|\| cat /usr/lib/os-release` | | OS name (`PRETTY_NAME`, else `NAME`), `VERSION_ID`, `ID` |
+| `cpu` | `lscpu` | yes | model, architecture, cores, threads, maximum frequency; all fields in `platform_data` |
+| `memory` | `cat /proc/meminfo` | yes | `MemTotal`, `SwapTotal` |
+| `board` | `grep -H . /sys/class/dmi/id/{board_vendor,board_name,board_serial,board_version,sys_vendor,product_name} \|\| true` | | mainboard and system identifiers (DMI) |
+| `devicetree` | `tr -d '\000' < /proc/device-tree/model \|\| true` | | board name on ARM and RISC-V, which have no DMI |
+| `pci` | `lspci -mm -nn` | | PCI devices, GPU present |
+| `vram` | `grep -H . /sys/class/drm/card*/device/mem_info_vram_total \|\| true` | | GPU memory of AMD cards |
+| `disks` | `lsblk -b -d -n -P -o NAME,SIZE,ROTA,TYPE,MODEL,SERIAL,WWN,TRAN` | | physical and virtual disks |
+| `nics` | `ip -d -o link show` | | interfaces: name, state, MTU, MAC, kind of device |
+| `addrs` | `ip -o addr show` | | addresses per interface |
+| `nic_speed` | `grep -H . /sys/class/net/*/speed \|\| true` | | link speed in Mbit/s |
+| `nic_wireless` | `ls -d /sys/class/net/*/wireless \|\| true` | | which interfaces are Wi-Fi |
+| `modules` | `lsmod` | | loaded kernel modules |
+| `mounts` | `cat /proc/mounts` | | local filesystems |
+| `df` | `df -kP` | | size and usage of the mounted filesystems |
+| `zpool` | `zpool list -H -p -o name,size,allocated,free,health` | | ZFS pools |
+| `docker` | `docker ps -a --format '{{.ID}}\|{{.Names}}\|{{.Image}}\|{{.State}}'` | | docker containers |
+| `podman` | the same with `podman` | | podman containers |
+| `nixos_container` | `nixos-container list` | | NixOS containers (names only) |
+
+The `|| true` on the commands that read optional files means a missing file gives empty output, which is "not reported", not an error. Commands that are not installed give status 127 (`not_found`).
+
+## Privileges
+
+All commands work for an unprivileged user, with these limits:
+
+- `board_serial` (`/sys/class/dmi/id/board_serial`) is readable by root only. Without root it is unknown.
+- `docker` and `podman` need access to the daemon socket or rootless podman; without it the command fails and `container_count` is unknown.
+- `lspci` and `lsblk` print less (for example no serial numbers of some devices) without root on some systems; what is missing is unknown.
+
+## What is derived
+
+- **cpu.** `lscpu` prints `Socket(s)`, `Core(s) per socket` and `Thread(s) per core`. With a socket count there is one `cpu` entity per socket (`cores` per socket, `threads` = cores times threads per core). ARM and RISC-V kernels often print `-` or `0` for the socket count; then one entity stands for all processors, with `threads` = `CPU(s)` and `cores` from `Core(s) per socket`, or from `Core(s) per cluster` times `Cluster(s)`. A `0` is not data: `cores` is unknown. A `Model name` of `-` is unknown.
+- **disks.** Only `TYPE` `disk` with a size above zero. `loop`, `ram` and `zram` devices, optical drives and empty placeholder devices (`nbd0`) are skipped. `media` is `ssd` for NVMe and for `ROTA=0`, `hdd` for `ROTA=1`, `virtual` for `virtio`. The rotational flag of USB bridges is unreliable, so a USB disk has no `media` (unknown).
+- **network interface `kind`.** From what `ip -d` reports: `lo` is `loopback`, a wireless interface (`/sys/class/net/<if>/wireless`) is `wifi`, `tun`, `wireguard` and `ppp` are `vpn`, `bridge` is `bridge`, `ipip`, `gre`, `sit` and similar are `tunnel`, `veth`, `vlan`, `macvlan`, `bond`, `dummy` are `virtual`, a plain Ethernet link is `ethernet`. Anything else is `other`. `veth@if3` is named `veth` plus the label; only the part before `@` is the name.
+- **filesystems.** Only filesystems on a block device (`/dev/...`, not `loop` or `ram`). Pseudo, memory-backed, network and ZFS filesystems are not listed (a ZFS pool is its own storage entity). A device mounted several times (bind mounts, Kubernetes volumes, btrfs subvolumes) is one filesystem, named after its shortest mountpoint, with all mountpoints in `mountpoints`.
+- **GPU.** A PCI device of class `03xx` is a display controller. `gpu_vram_bytes` is the sum of `mem_info_vram_total` of the cards, which only AMD drivers provide. For NVIDIA, Intel and virtual GPUs it is unknown.
+
+## Not collected
+
+Per-DIMM memory data, NUMA topology, CPU caches (only in `platform_data` as `lscpu` prints them), SMART and temperature (#7), LXC, LXD and systemd-nspawn containers, container state of `nixos-container`, Kubernetes pods, network counters, routes, USB devices, firmware versions.
+
+## Requirements
+
+`uname`, `cat`, `grep`, `tr`, `ls` and `df` from the base system. `lscpu` and `lsblk` from util-linux (`lsblk` needs the `WWN` and `TRAN` columns, which older versions lack (the command then fails and `disk_count` is unknown)), `ip` from iproute2 with `-d -o`, `lspci` from pciutils, `lsmod` from kmod, `zpool` from OpenZFS. Busybox variants of `lscpu` and `lsblk` print less or different output; what the parsers cannot read is unknown and the run reports `unparsable`.
+
+## Verified on
+
+Parsers were checked against real output of these systems; the binary was built and the full checks (`make check`, `make collect-test`) run on the ones marked "built".
+
+| System | Architecture | Result |
+|---|---|---|
+| Debian 13 (virtual machine, container) | arm64 | output captured as a fixture (`tests/fixtures/linux-arm64-debian13`) |
+| Debian 13 (laptop-class Intel machine) | amd64 | native run of the compiled binary: valid snapshot, exit 0; same result as replaying its capture |
+| NixOS 26.05 (older Intel laptop) | amd64 | built in the prolog-utilities container with host networking: checks pass, snapshot valid |
+| Armbian 25.2 (Pine64+, Cortex-A53) | arm64 | built in the container: checks pass, snapshot valid |
+| Bianbu 3.0 (SpacemiT K1) | riscv64 | built natively with GNU Prolog 1.6.0: checks pass, snapshot valid. `lscpu` reports `Socket(s): 0` and `Core(s) per socket: 0`, handled as unknown |
+| Ubuntu 24.04 (Cortex-A, 32-bit) | armv7 | built natively with GNU Prolog 1.6.0: `make collect-test` passes (fixture replays, real collection, replay equals collection). The unit tests (`make check`) do not load there, see the 32-bit note below |
+
+### 32-bit machines (armv7)
+
+GNU Prolog on a 32-bit machine has `max_integer` 2^28-1 (268435455), and a byte count of a disk or of the memory is larger. The collector reads such a number as a float, which is exact up to 2^53, and writes it as an integer (`500107862016`, not `5.0e11`). The schema validator (`src/jsonschema.pl`) accepts a float without fraction as `integer`. On 64-bit nothing changes. The helpers are `collector_number/2`, `collector_mul/3`, `collector_add/3` and `collector_whole/1` in `collectors/common/collector_text.pl`.
+
+Not 32-bit safe: the Prolog model of ticket #5 (`kb_epoch/2` computes Unix seconds above 2^28) and the unit tests with literals larger than 2^28 (`tests/test_kb_load.pl`, parts of `tests/test_collector_*.pl`), so `make check` does not even load there. Run `make check` on a 64-bit machine; on armv7 use `make collect-test`.

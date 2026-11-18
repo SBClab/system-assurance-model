@@ -1,0 +1,6 @@
+Filesystem 1024-blocks Used Available Capacity Mounted on
+/dev/ada0p3 97451040 11402168 78252728 13% /
+devfs 1 1 0 100% /dev
+tank/ROOT/default 1822104320 1000 1822103320 0% /tank
+/dev/nda0p1 1951368264 4003456 1791226496 0% /fast
+/dev/md0 507904 12 467264 0% /tmp

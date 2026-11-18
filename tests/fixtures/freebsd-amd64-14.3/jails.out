@@ -1,0 +1,2 @@
+jid=1 name=web path=/usr/local/jails/web
+jid=2 name=db path=/usr/local/jails/db

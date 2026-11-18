@@ -1,0 +1,10 @@
+hw.model: AMD Ryzen 7 2700 Eight-Core Processor          
+hw.machine: amd64
+hw.machine_arch: amd64
+hw.ncpu: 16
+hw.clockrate: 3193
+hw.physmem: 68581146624
+hw.realmem: 68719476736
+kern.smp.cores: 8
+kern.smp.threads_per_core: 2
+vm.swap_total: 0

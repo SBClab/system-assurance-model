@@ -15,9 +15,9 @@ This repository is the **generic assurance engine**. System-specific data lives 
 | `tla/modules/` | Reusable TLA+ modules; system compositions live in system repos |
 | `ext/` | Vendored external tools: `tla2tools.jar` (TLA+ tools, includes the TLC model checker) |
 | `adapters/` | Infrastructure adapters (IaC, Kubernetes, ...), always optional |
-| `collectors/common/` | Collector interface and shared parsing helpers |
-| `collectors/linux/`, `collectors/freebsd/` | Platform-specific, read-only collectors |
-| `tests/` | Automated tests |
+| `collectors/common/` | Collector interface (`sam-collect`): runner, normalizer, shared parsers and text tools; see [architecture/collector-interface.md](architecture/collector-interface.md) |
+| `collectors/linux/`, `collectors/freebsd/`, `collectors/darwin/` | Platform-specific, read-only collectors: the command allowlist and the parsers ([Linux](collectors/linux.md), [FreeBSD](collectors/freebsd.md), [macOS](collectors/macos.md)) |
+| `tests/` | Automated tests; `tests/fixtures/` holds captured command output for the collector tests (see its README) |
 | `scripts/` | Project scripts, written in GNU Prolog and compiled |
 | `Makefile` | Build, check and container targets (wraps `gplc`; see "Test and lint") |
 | `.forgejo/workflows/` | Forgejo CI |
@@ -49,8 +49,10 @@ The `Makefile` wraps the commands below (plain make, works with GNU and BSD make
 | `make check` | lint and run all tests |
 | `make sam` | build `build/sam` (see [cli.md](cli.md)) |
 | `make sam-test` | build `sam` and test the binary on the fixtures: exit codes 0, 1 and 2, and JSON output. `make check` tests the Prolog code, this tests the compiled executable |
+| `make collect` | build `build/sam-collect`, the hardware inventory collector (see below) |
+| `make collect-test` | build `sam` and `sam-collect` and test the collector binary: replay of every fixture, collecting this machine for real, and capture-then-replay giving the identical snapshot |
 | `make embed` | regenerate `src/sam_schema_data.pl` after a schema change |
-| `make docker-check`, `docker-sam`, `docker-sam-test`, `docker-embed` | the same inside the `prolog-utilities` image (needs Docker). The Linux binaries get the suffix `-docker` (`build/sam-docker`, `build/check-docker`) so they coexist with the native ones; run `build/sam-docker` inside the image: `docker run --rm -v "$PWD:/w" -w /w --entrypoint build/sam-docker ghcr.io/codiepp/prolog-utilities:latest validate model FILE` |
+| `make docker-check`, `docker-sam`, `docker-sam-test`, `docker-collect`, `docker-collect-test`, `docker-embed` | the same inside the `prolog-utilities` image (needs Docker). The Linux binaries get the suffix `-docker` (`build/sam-docker`, `build/check-docker`) so they coexist with the native ones; run `build/sam-docker` inside the image: `docker run --rm -v "$PWD:/w" -w /w --entrypoint build/sam-docker ghcr.io/codiepp/prolog-utilities:latest validate model FILE` |
 | `make clean` | remove `build/` |
 
 `PLLIB` defaults to the image's `/home/user/lib/gprolog`; set it for a local install, for example `make PLLIB=$HOME/lib/gprolog check`. `IMAGE` selects another container image.
@@ -91,6 +93,22 @@ docker run --rm -v "$PWD:/w" -w /w -e PLLIB=/home/user/lib/gprolog \
   -c 'mkdir -p build && gplc -o build/check scripts/check.pl $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a && build/check'
 ```
 
+## Build the collector
+
+`make collect` builds `build/sam-collect`, the hardware inventory collector ([architecture/collector-interface.md](architecture/collector-interface.md)); without make:
+
+```sh
+mkdir -p build && gplc -o build/sam-collect scripts/collect_main.pl src/*.pl collectors/*/*.pl \
+  $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a
+build/sam-collect > snapshot.json && build/sam validate model snapshot.json
+```
+
+It links the same schema and validator as `sam`, so a binary needs nothing but the system's own tools at run time. One binary per platform: build it on (or for) every operating system and architecture you collect on. `make collect-test` checks the result; run it after building on a new platform (FreeBSD, Linux on arm64, riscv64 or armv7, macOS).
+
+Build requirements per platform: GNU Prolog 1.5 or later (`gplc`) and the two libraries. Debian 13 and Ubuntu 24.04 have no GNU Prolog package for arm64 and riscv64 and an old one for amd64; build it from the source tarball as `ci/install-deps.sh` of prolog-utilities does. On 32-bit ARM, GNU Prolog 1.5.0 does not build in a Debian 13 container (`gplc` crashes in `Fd2C`); see the status in [collectors/linux.md](collectors/linux.md).
+
+Both libraries can be built without SWI-Prolog: `make -C pl_toolbox libpltoolbox-$(uname -s).a` and `make -C pl_regexp libplregexp-$(uname -s).a` in the prolog-utilities tree.
+
 ### Writing tests
 
 Add `tests/test_<topic>.pl`. Every zero-arity predicate named `test_*` is a test and passes if it succeeds, so nothing else may start with `test_`. Test files contain only tests and helpers named `t_*` (unique across files, all tests share one namespace); sources are loaded first. Fixtures come from `examples/` or captured command output; unit tests never touch live infrastructure.
@@ -101,6 +119,7 @@ Add `tests/test_<topic>.pl`. Every zero-arity predicate named `test_*` is a test
 - `snake_case` atoms and predicates; `Capitalised` variables; 4-space indentation.
 - Comment each exported-style predicate with `% name(+In, -Out): description`.
 - GNU Prolog lacks `foldl/4` and `format(atom(_), ...)`; use plain recursion and `format_to_atom/3`.
+- GNU Prolog 1.5 pitfalls met so far (the first two have regression tests in `tests/test_collector_common.pl`): `atom_codes/2` hangs when it builds an atom from about 16000 codes, so command output is handled as lines, and the pl_toolbox `to_json/2` hangs on text of that size, so the collector writes its JSON piece by piece (`collectors/common/collector_json.pl`); there is no `append/2`, `sumlist/2` or `exclude/3`; `truncate/1` only accepts a float; `format_to_atom/3` rejects a format string containing `%s`; an atom that is an operator (`'/'`, `'-'`) as an operand needs brackets; a `!` in one clause of a predicate that is called through `findall` also cuts the clauses after it; `gplc -c` prints a warning, not an error, for a discontiguous predicate and ignores the late clauses (check for warnings after editing).
 - TLA+: one small spec per protocol; `PascalCase` module names matching the file name.
 - Schemas and snapshots: JSON, `snake_case` keys, stable entity identifiers (defined in #2).
 - Facts carry provenance, timestamp and quality. Missing information is `unknown`, never silently healthy.

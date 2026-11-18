@@ -1,0 +1,7 @@
+Filesystem           1024-blocks      Used Available Capacity Mounted on
+overlay                 61202244  24397952  33662968      43% /
+tmpfs                      65536         0     65536       0% /dev
+shm                        65536         0     65536       0% /dev/shm
+/run/host_mark/Users   482797652 452950484  29847168      94% /w
+/dev/vda1               61202244  24397952  33662968      43% /etc/hosts
+tmpfs                          4         0         4       0% /proc/scsi
