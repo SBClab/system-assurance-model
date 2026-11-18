@@ -28,13 +28,22 @@ lint([F|T], N, Ok) :-
     lint(T, N1, Ok2),
     ( Ok1 == true, Ok2 == true -> Ok = true ; Ok = false ).
 
-run_tests([], Ok, Ok).
-run_tests([Name|T], Ok0, Ok) :-
+% run_tests(+Names, -Ok): failure-driven (forall), so the heap a test used is
+% reclaimed before the next one; a deterministic loop keeps every test's garbage
+% and the default stacks overflow once the suite is large.
+:- dynamic(check_failed/0).
+
+run_tests(Names, Ok) :-
+    retractall(check_failed),
+    forall(member(Name, Names), run_test(Name)),
+    (   check_failed -> Ok = false ; Ok = true ).
+
+run_test(Name) :-
     (   catch(call(Name), E, (format("ERROR ~w: ~w~n", [Name, E]), fail))
-    ->  format("ok   ~w~n", [Name]), Ok1 = Ok0
-    ;   format("FAIL ~w~n", [Name]), Ok1 = false
-    ),
-    run_tests(T, Ok1, Ok).
+    ->  format("ok   ~w~n", [Name])
+    ;   format("FAIL ~w~n", [Name]),
+        assertz(check_failed)
+    ).
 
 run :-
     shell('mkdir -p build', 0),
@@ -44,7 +53,7 @@ run :-
     forall(pl_files(tests, 'test_', P), consult(P)),
     findall(N, ( current_predicate(N/0), sub_atom(N, 0, _, _, test_) ), Names),
     ( Names == [] -> format("no tests found~n", []), halt(1) ; true ),
-    run_tests(Names, true, TestOk),
+    run_tests(Names, TestOk),
     ( LintOk == true, TestOk == true -> halt(0) ; halt(1) ).
 
 % Never called. The sources are consulted at run time and call the pl_toolbox and

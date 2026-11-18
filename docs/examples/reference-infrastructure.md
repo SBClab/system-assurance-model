@@ -42,7 +42,7 @@ Two racks. Rack `lab-r1` holds two of the three etcd members, so losing it loses
 
 - `service:k8s-control-plane` `depends_on` `cluster:etcd`
 - `service:postgresql-primary` `depends_on` `storage:node-01.tank`; the replica on `storage:node-03.tank`
-- Transitively: control plane → etcd → members → hosts → racks.
+- `depends_transitively` of the control plane is `cluster:etcd`. The rest of the chain (members → hosts → racks) is not `depends_on`: it comes from containment, placement and quorum in the failure-impact rules ([prolog-model.md](../architecture/prolog-model.md)).
 
 ## Deliberate inconsistencies (observation cases)
 
@@ -60,9 +60,9 @@ Provisional until #7: a fact is stale when `generated_at` minus its `timestamp` 
 
 ## Failure scenario
 
-`reference-infrastructure-failure.json`: the observer reports `host:node-01` and `host:node-02` `reachable = false` (observed 12:29). Services on them (`etcd-1`, `etcd-2`, `postgresql-primary`, `monitoring`) and the control plane carry `state` facts with `status: unknown` and no value: not observable, which is not the same as down. `etcd-3` and `postgresql-replica` are observed `running`. The SMART facts of the disks in the unreachable hosts keep their 11:58 timestamps and are therefore stale at 12:30.
+`reference-infrastructure-failure.json`: the observer reports `host:node-01` and `host:node-02` `reachable = false` (observed 12:29). Services on them (`etcd-1`, `etcd-2`, `postgresql-primary`, `monitoring`) and the control plane carry `state` facts with `status: unknown` and no value: not observable, which is not the same as down. `etcd-3` and `postgresql-replica` are observed `running`. The SMART facts of the disks were collected at 12:29 and are current at 12:30; only `disk:node-03.disk0` (09:00) is stale.
 
-Expected impact (documented here; derivation is tested in #5):
+Expected impact (derivation is tested in `tests/test_kb_impact.pl`):
 
 - etcd quorum lost: 2 of 3 members in the failed rack
 - Kubernetes control plane lost (depends on etcd)
@@ -80,7 +80,10 @@ Checked now, by `tests/test_reference_fixtures.pl` in `build/check` and CI:
 - the healthy, degraded, stale and unknown cases are present and distinguishable; the replica is not monitored
 - failure fixture: reachability and `state` facts as described above
 
+Checked by the knowledge base tests (#5, `tests/test_kb_*.pl`):
+
+- `kb_affected_by_failure` for `rack:lab-r1` returns the impact above; stale and unknown facts are not treated as healthy; the replica is reported as missing monitoring
+
 Expectations for later tickets (to become tests there):
 
-- #5: `affected_by_failure` for `rack:lab-r1` returns the impact above; stale and unknown facts are not treated as healthy; the replica is reported as missing monitoring
 - #7: health states derived from the five cases above (healthy, degraded, stale, unknown, absent)

@@ -9,8 +9,8 @@ This repository is the **generic assurance engine**. System-specific data lives 
 | `docs/` | Architecture, collector, security and policy documentation |
 | `schemas/` | JSON Schemas for the canonical model and the system manifest (the integration contracts) |
 | `examples/` | Small reference fixtures shared by all tests (synthetic, never production data); `examples/invalid/` holds one deliberately broken snapshot per defect |
-| `src/` | GNU Prolog: JSON parser, JSON Schema subset validator, snapshot validation, adapters, CLI (`sam`) |
-| `prolog/generic/` | Generic reasoning rules, independent of any system |
+| `src/` | GNU Prolog: JSON helpers, JSON Schema subset validator, snapshot validation, snapshot-to-Prolog adapter (`kb_load.pl`), CLI (`sam`) |
+| `prolog/generic/` | Generic reasoning rules of the knowledge base (`kb_*.pl`), independent of any system; see [architecture/prolog-model.md](architecture/prolog-model.md) |
 | `prolog/libraries/` | Reusable Prolog libraries |
 | `tla/modules/` | Reusable TLA+ modules; system compositions live in system repos |
 | `ext/` | Vendored external tools: `tla2tools.jar` (TLA+ tools, includes the TLC model checker) |
@@ -63,7 +63,7 @@ mkdir -p build && gplc -o build/check scripts/check.pl \
   $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a && build/check
 ```
 
-`scripts/check.pl` compiles every source under `src/` and `prolog/` with `gplc -c` (this is the lint step: GNU Prolog has no formatter or linter), then loads the sources and runs all tests. It exits non-zero on any lint failure, test failure or error. CI runs the same command. The libraries are linked explicitly; `check.pl` holds a never-called reference to them so `gplc` pulls them in although the sources are consulted at run time.
+`scripts/check.pl` compiles every source under `src/` and `prolog/` with `gplc -c` (this is the lint step: GNU Prolog has no formatter or linter), then loads the sources and runs all tests. It exits non-zero on any lint failure, test failure or error. Tests run failure-driven (one `forall`), so each test's heap is reclaimed; a plain recursive loop exhausted the default stacks and appeared to hang once the suite grew. CI runs the same command. The libraries are linked explicitly; `check.pl` holds a never-called reference to them so `gplc` pulls them in although the sources are consulted at run time.
 
 ## Build the CLI
 
@@ -93,7 +93,7 @@ docker run --rm -v "$PWD:/w" -w /w -e PLLIB=/home/user/lib/gprolog \
 
 ### Writing tests
 
-Add `tests/test_<topic>.pl`. Every zero-arity predicate named `test_*` is a test and passes if it succeeds. Test files contain only tests; sources are loaded first. Fixtures come from `examples/` or captured command output; unit tests never touch live infrastructure.
+Add `tests/test_<topic>.pl`. Every zero-arity predicate named `test_*` is a test and passes if it succeeds, so nothing else may start with `test_`. Test files contain only tests and helpers named `t_*` (unique across files, all tests share one namespace); sources are loaded first. Fixtures come from `examples/` or captured command output; unit tests never touch live infrastructure.
 
 ## Conventions
 

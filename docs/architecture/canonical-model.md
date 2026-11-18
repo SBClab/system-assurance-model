@@ -4,7 +4,7 @@ The canonical model is the central integration contract. Collectors, adapters (I
 
 - Schema: [`schemas/infrastructure.schema.json`](../../schemas/infrastructure.schema.json), JSON Schema draft 2020-12, version **1.0**.
 - Example: [`examples/minimal-snapshot.json`](../../examples/minimal-snapshot.json). A fuller reference fixture (three hosts, two failure domains, Kubernetes, etcd, PostgreSQL, deliberate degraded, stale and unknown observations) and a failure scenario: [reference-infrastructure.md](../examples/reference-infrastructure.md).
-- Implementation: `src/jsonutil.pl` (helpers over the pl_toolbox JSON parser), `src/jsonschema.pl` (validator), `src/snapshot.pl` (semantic checks).
+- Implementation: `src/jsonutil.pl` (helpers over the pl_toolbox JSON parser), `src/jsonschema.pl` (validator), `src/snapshot.pl` (semantic checks), `src/kb_load.pl` (translation into Prolog facts, see [prolog-model.md](prolog-model.md)).
 
 A **snapshot** is one JSON document: `schema_version`, `snapshot_id`, optional `system_id`, `generated_at`, a list of `entities` and a list of `relationships`.
 
@@ -91,7 +91,7 @@ An attribute is a **fact**: its assertion metadata plus a `value` (any JSON stri
 ## Unknown and missing information
 
 - **Unknown** is explicit: a fact with `status: "unknown"` has **no `value`**. The schema rejects an unknown fact that carries a value and a known fact without one, so a placeholder (`0`, `""`, `"n/a"`) cannot stand in for missing information.
-- **Absent** means no assertion was made. An absent attribute, entity or relationship is *not evidence* that something is healthy or does not exist. Reasoning (Prolog, #5) treats absent and unknown as unknown, never as healthy or false.
+- **Absent** means no assertion was made. An absent attribute, entity or relationship is *not evidence* that something is healthy or does not exist. Reasoning ([Prolog knowledge base](prolog-model.md)) treats absent and unknown as unknown, never as healthy or false.
 - An `unknown` fact still has `source`, `timestamp` and `provenance`: when and by whom the gap was recorded (for example, "smartctl not available on host").
 - Timestamps are never defaulted. A stale observation is detected by comparing `timestamp` and `collection_interval_s` with the evaluation time; it does not become a different status.
 
