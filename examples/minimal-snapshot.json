@@ -1,0 +1,91 @@
+{
+  "schema_version": "1.0",
+  "snapshot_id": "minimal-example",
+  "system_id": "example",
+  "generated_at": "2026-11-17T10:00:00Z",
+  "entities": [
+    {
+      "id": "site:lab",
+      "type": "site",
+      "name": "Lab",
+      "status": "declared",
+      "source": "example",
+      "timestamp": "2026-11-17T10:00:00Z",
+      "provenance": "examples/minimal-snapshot.json"
+    },
+    {
+      "id": "rack:lab-r1",
+      "type": "rack",
+      "status": "declared",
+      "source": "example",
+      "timestamp": "2026-11-17T10:00:00Z",
+      "provenance": "examples/minimal-snapshot.json"
+    },
+    {
+      "id": "host:node-01",
+      "type": "host",
+      "name": "node-01",
+      "attributes": {
+        "os": {
+          "value": "FreeBSD 15.0",
+          "status": "observed",
+          "source": "collector:freebsd",
+          "timestamp": "2026-11-17T09:59:30Z",
+          "collection_interval_s": 300,
+          "provenance": "uname -sr",
+          "quality": "high"
+        }
+      },
+      "status": "observed",
+      "source": "collector:freebsd",
+      "timestamp": "2026-11-17T09:59:30Z",
+      "provenance": "ssh observer get_inventory"
+    },
+    {
+      "id": "disk:node-01.ada0",
+      "type": "disk",
+      "attributes": {
+        "smart_health": {
+          "status": "unknown",
+          "source": "collector:freebsd",
+          "timestamp": "2026-11-17T09:59:30Z",
+          "provenance": "smartctl not available on host"
+        }
+      },
+      "status": "observed",
+      "source": "collector:freebsd",
+      "timestamp": "2026-11-17T09:59:30Z",
+      "provenance": "camcontrol devlist"
+    },
+    {
+      "id": "service:postgresql-primary",
+      "type": "service",
+      "status": "declared",
+      "source": "example",
+      "timestamp": "2026-11-17T10:00:00Z",
+      "provenance": "examples/minimal-snapshot.json"
+    }
+  ],
+  "relationships": [
+    {
+      "type": "hosted_by", "from": "rack:lab-r1", "to": "site:lab",
+      "status": "declared", "source": "example", "timestamp": "2026-11-17T10:00:00Z",
+      "provenance": "examples/minimal-snapshot.json"
+    },
+    {
+      "type": "hosted_by", "from": "host:node-01", "to": "rack:lab-r1",
+      "status": "declared", "source": "example", "timestamp": "2026-11-17T10:00:00Z",
+      "provenance": "examples/minimal-snapshot.json"
+    },
+    {
+      "type": "hosted_by", "from": "disk:node-01.ada0", "to": "host:node-01",
+      "status": "observed", "source": "collector:freebsd", "timestamp": "2026-11-17T09:59:30Z",
+      "provenance": "camcontrol devlist"
+    },
+    {
+      "type": "runs_on", "from": "service:postgresql-primary", "to": "host:node-01",
+      "status": "declared", "source": "example", "timestamp": "2026-11-17T10:00:00Z",
+      "provenance": "examples/minimal-snapshot.json"
+    }
+  ]
+}

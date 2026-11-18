@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://code.sbclab.net/SBC/system-assurance-model/schemas/infrastructure.schema.json",
+  "title": "System Assurance Model infrastructure snapshot",
+  "description": "Canonical, versioned representation of infrastructure entities and relationships. See docs/architecture/canonical-model.md.",
+  "x-schema-version": "1.0",
+  "type": "object",
+  "required": ["schema_version", "snapshot_id", "generated_at", "entities", "relationships"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "description": "MAJOR.MINOR of this schema. Snapshots of major version 1 only.",
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$"
+    },
+    "snapshot_id": { "$ref": "#/$defs/text" },
+    "system_id": { "$ref": "#/$defs/text" },
+    "generated_at": { "$ref": "#/$defs/timestamp" },
+    "entities": { "type": "array", "items": { "$ref": "#/$defs/entity" } },
+    "relationships": { "type": "array", "items": { "$ref": "#/$defs/relationship" } }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+
+    "id": {
+      "description": "Stable entity identifier: <type>:<name>, lowercase, e.g. host:node-01.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*:[a-z0-9][a-z0-9._-]*$"
+    },
+
+    "timestamp": {
+      "description": "UTC time, RFC 3339 with a trailing Z, e.g. 2026-11-17T10:00:00Z.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.0-9]*Z$"
+    },
+
+    "status": {
+      "description": "Epistemic status of an assertion.",
+      "enum": ["declared", "observed", "derived", "assumed", "unknown"]
+    },
+
+    "quality": {
+      "description": "Confidence in the assertion. Absent means unspecified, never high.",
+      "enum": ["high", "medium", "low"]
+    },
+
+    "collection_interval_s": {
+      "description": "Seconds between collections, for periodically observed data.",
+      "type": "integer",
+      "minimum": 1
+    },
+
+    "entity_type": {
+      "enum": ["site", "rack", "host", "cpu", "memory", "disk", "network_interface",
+               "network", "cluster", "service", "storage"]
+    },
+
+    "relationship_type": {
+      "enum": ["runs_on", "hosted_by", "connected_to", "depends_on", "replicates_to",
+               "member_of", "monitored_by"]
+    },
+
+    "entity": {
+      "description": "An infrastructure entity. Its own existence is an assertion with status, source, timestamp and provenance.",
+      "type": "object",
+      "required": ["id", "type", "status", "source", "timestamp", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "type": { "$ref": "#/$defs/entity_type" },
+        "name": { "$ref": "#/$defs/text" },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/fact" }
+        },
+        "status": { "$ref": "#/$defs/status" },
+        "source": { "$ref": "#/$defs/text" },
+        "timestamp": { "$ref": "#/$defs/timestamp" },
+        "collection_interval_s": { "$ref": "#/$defs/collection_interval_s" },
+        "provenance": { "$ref": "#/$defs/text" },
+        "quality": { "$ref": "#/$defs/quality" }
+      }
+    },
+
+    "relationship": {
+      "description": "A directed relationship between two entities of the same snapshot.",
+      "type": "object",
+      "required": ["type", "from", "to", "status", "source", "timestamp", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "$ref": "#/$defs/relationship_type" },
+        "from": { "$ref": "#/$defs/id" },
+        "to": { "$ref": "#/$defs/id" },
+        "status": { "$ref": "#/$defs/status" },
+        "source": { "$ref": "#/$defs/text" },
+        "timestamp": { "$ref": "#/$defs/timestamp" },
+        "collection_interval_s": { "$ref": "#/$defs/collection_interval_s" },
+        "provenance": { "$ref": "#/$defs/text" },
+        "quality": { "$ref": "#/$defs/quality" }
+      }
+    },
+
+    "fact": {
+      "description": "An attribute value with observation metadata. Either a known fact (has a value) or an unknown fact (has no value).",
+      "oneOf": [
+        { "$ref": "#/$defs/known_fact" },
+        { "$ref": "#/$defs/unknown_fact" }
+      ]
+    },
+
+    "known_fact": {
+      "type": "object",
+      "required": ["value", "status", "source", "timestamp", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "value": { "type": ["string", "number", "boolean", "array", "object"] },
+        "status": { "enum": ["declared", "observed", "derived", "assumed"] },
+        "source": { "$ref": "#/$defs/text" },
+        "timestamp": { "$ref": "#/$defs/timestamp" },
+        "collection_interval_s": { "$ref": "#/$defs/collection_interval_s" },
+        "provenance": { "$ref": "#/$defs/text" },
+        "quality": { "$ref": "#/$defs/quality" }
+      }
+    },
+
+    "unknown_fact": {
+      "description": "Nothing is known about this attribute. It carries no value; a placeholder value would invent information.",
+      "type": "object",
+      "required": ["status", "source", "timestamp", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "const": "unknown" },
+        "source": { "$ref": "#/$defs/text" },
+        "timestamp": { "$ref": "#/$defs/timestamp" },
+        "collection_interval_s": { "$ref": "#/$defs/collection_interval_s" },
+        "provenance": { "$ref": "#/$defs/text" },
+        "quality": { "$ref": "#/$defs/quality" }
+      }
+    }
+  }
+}

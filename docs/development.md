@@ -9,7 +9,7 @@ This repository is the **generic assurance engine**. System-specific data lives 
 | `docs/` | Architecture, collector, security and policy documentation |
 | `schemas/` | JSON Schemas for the canonical model and the system manifest (the integration contracts) |
 | `examples/` | Small reference fixtures shared by all tests (synthetic, never production data) |
-| `src/` | GNU Prolog: snapshot loading, validation, adapters, CLI (`sam`) |
+| `src/` | GNU Prolog: JSON parser, JSON Schema subset validator, snapshot validation, adapters, CLI (`sam`) |
 | `prolog/generic/` | Generic reasoning rules, independent of any system |
 | `prolog/libraries/` | Reusable Prolog libraries |
 | `tla/modules/` | Reusable TLA+ modules; system compositions live in system repos |
@@ -27,8 +27,9 @@ Collectors normalize into the canonical schema; they must not invent their own d
 
 GNU Prolog is the implementation basis. No Python.
 
-- Container image with GNU Prolog 1.5 and `gplc`: `ghcr.io/codiepp/prolog-utilities:latest`, or the local `code.sbclab.net/alex/prolog-utilities-ci:latest`. CI uses the local one.
+- Container image with GNU Prolog 1.5, `gplc` and the built libraries below: `ghcr.io/codiepp/prolog-utilities:latest`. CI uses it, with `PLLIB=/home/user/lib/gprolog`. It also has `node` and `git`, which the checkout action needs. The `code.sbclab.net/alex/prolog-utilities-ci:latest` image (the build environment for prolog-utilities itself) has the same tools and the libraries in `/opt/lib/gprolog`, so it works as well.
 - Or install [GNU Prolog](http://www.gprolog.org/) >= 1.5 directly. `gplc` builds native binaries on Linux and FreeBSD.
+- Libraries from [prolog-utilities](https://github.com/CodiePP/prolog-utilities) (included in the image under `/home/user/lib/gprolog`): `pl_toolbox` (JSON parser `from_json/2`, `json_from_file/2`, strings, streams) and `pl_regexp` (`pl_regexp/3`, POSIX regular expressions). Do not write own JSON or regex code. Outside the image build them with `./make.sh pl_toolbox pl_regexp` and point `PLLIB` at the directory holding `libpltoolbox-$(uname -s).a` and `libplregexp-$(uname -s).a`.
 - For TLA+ work: a Java runtime (not part of the GNU Prolog image) and the vendored `ext/tla2tools.jar`. Run TLC from the repository root:
 
   ```sh
@@ -41,16 +42,19 @@ GNU Prolog is the implementation basis. No Python.
 ## Test and lint
 
 ```sh
-mkdir -p build && gplc -o build/check scripts/check.pl && build/check
+export PLLIB=/home/user/lib/gprolog    # adjust outside the image
+mkdir -p build && gplc -o build/check scripts/check.pl \
+  $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a && build/check
 ```
 
-`scripts/check.pl` compiles every source under `src/` and `prolog/` with `gplc -c` (this is the lint step: GNU Prolog has no formatter or linter), then loads the sources and runs all tests. It exits non-zero on any lint failure, test failure or error. CI runs the same command.
+`scripts/check.pl` compiles every source under `src/` and `prolog/` with `gplc -c` (this is the lint step: GNU Prolog has no formatter or linter), then loads the sources and runs all tests. It exits non-zero on any lint failure, test failure or error. CI runs the same command. The libraries are linked explicitly; `check.pl` holds a never-called reference to them so `gplc` pulls them in although the sources are consulted at run time.
 
 In the container:
 
 ```sh
-docker run --rm -v "$PWD:/w" -w /w --entrypoint sh ghcr.io/codiepp/prolog-utilities:latest \
-  -c 'mkdir -p build && gplc -o build/check scripts/check.pl && build/check'
+docker run --rm -v "$PWD:/w" -w /w -e PLLIB=/home/user/lib/gprolog \
+  --entrypoint sh ghcr.io/codiepp/prolog-utilities:latest \
+  -c 'mkdir -p build && gplc -o build/check scripts/check.pl $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a && build/check'
 ```
 
 ### Writing tests

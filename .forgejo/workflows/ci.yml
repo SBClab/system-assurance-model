@@ -9,11 +9,16 @@ jobs:
   check:
     runs-on: nixos-amd64
     container:
-      image: code.sbclab.net/alex/prolog-utilities-ci:latest
-      credentials:
-        username: ci_sbc
-        password: ${{ secrets.PAT }}
+      # gplc plus the built pl_toolbox and pl_regexp libraries. Public image, so
+      # no registry credentials. The prolog-utilities-ci image lacks the libraries.
+      image: ghcr.io/codiepp/prolog-utilities:latest
 
     steps:
       - uses: https://code.sbclab.net/actions/forgejo_checkout@v4
-      - run: mkdir -p build && gplc -o build/check scripts/check.pl && build/check
+      - run: >-
+          mkdir -p build &&
+          gplc -o build/check scripts/check.pl
+          $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a &&
+          build/check
+        env:
+          PLLIB: /home/user/lib/gprolog
