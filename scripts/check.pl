@@ -49,7 +49,7 @@ run :-
 
 % Never called. The sources are consulted at run time and call the pl_toolbox and
 % pl_regexp libraries; a static reference makes gplc link those library objects.
-link_libraries :- from_json(_, _), pl_regexp(_, _, _).
+link_libraries :- from_json(_, _), to_json(_, _), pl_regexp(_, _, _).
 
 % An uncaught error must fail the run.
 main :- catch(run, E, (format("fatal: ~w~n", [E]), halt(1))).

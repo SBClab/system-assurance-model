@@ -15,10 +15,10 @@ jobs:
 
     steps:
       - uses: https://code.sbclab.net/actions/forgejo_checkout@v4
-      - run: >-
-          mkdir -p build &&
-          gplc -o build/check scripts/check.pl
-          $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a &&
-          build/check
+      - run: make check
+        env:
+          PLLIB: /home/user/lib/gprolog
+      - name: build sam and test the binary
+        run: make sam-test
         env:
           PLLIB: /home/user/lib/gprolog

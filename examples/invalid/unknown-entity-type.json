@@ -1,0 +1,6 @@
+{ "schema_version":"1.0","snapshot_id":"invalid","generated_at":"2026-11-17T10:00:00Z",
+  "entities": [
+    {"id":"host:a","type":"host","status":"declared","source":"t","timestamp":"2026-11-17T10:00:00Z","provenance":"t"},
+    {"id":"toaster:a","type":"toaster","status":"declared","source":"t","timestamp":"2026-11-17T10:00:00Z","provenance":"t"}
+  ],
+  "relationships": [] }

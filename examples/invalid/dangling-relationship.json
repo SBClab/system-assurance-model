@@ -1,0 +1,9 @@
+{ "schema_version":"1.0","snapshot_id":"invalid","generated_at":"2026-11-17T10:00:00Z",
+  "entities": [
+    {"id":"host:a","type":"host","status":"declared","source":"t","timestamp":"2026-11-17T10:00:00Z","provenance":"t"},
+    {"id":"service:s","type":"service","status":"declared","source":"t","timestamp":"2026-11-17T10:00:00Z","provenance":"t"}
+  ],
+  "relationships": [
+    {"type":"runs_on","from":"service:s","to":"host:a","status":"declared","source":"t","timestamp":"2026-11-17T10:00:00Z","provenance":"t"},
+    {"type":"depends_on","from":"service:s","to":"service:missing","status":"declared","source":"t","timestamp":"2026-11-17T10:00:00Z","provenance":"t"}
+  ] }

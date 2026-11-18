@@ -8,7 +8,7 @@ This repository is the **generic assurance engine**. System-specific data lives 
 |---|---|
 | `docs/` | Architecture, collector, security and policy documentation |
 | `schemas/` | JSON Schemas for the canonical model and the system manifest (the integration contracts) |
-| `examples/` | Small reference fixtures shared by all tests (synthetic, never production data) |
+| `examples/` | Small reference fixtures shared by all tests (synthetic, never production data); `examples/invalid/` holds one deliberately broken snapshot per defect |
 | `src/` | GNU Prolog: JSON parser, JSON Schema subset validator, snapshot validation, adapters, CLI (`sam`) |
 | `prolog/generic/` | Generic reasoning rules, independent of any system |
 | `prolog/libraries/` | Reusable Prolog libraries |
@@ -19,6 +19,7 @@ This repository is the **generic assurance engine**. System-specific data lives 
 | `collectors/linux/`, `collectors/freebsd/` | Platform-specific, read-only collectors |
 | `tests/` | Automated tests |
 | `scripts/` | Project scripts, written in GNU Prolog and compiled |
+| `Makefile` | Build, check and container targets (wraps `gplc`; see "Test and lint") |
 | `.forgejo/workflows/` | Forgejo CI |
 
 Collectors normalize into the canonical schema; they must not invent their own data structures.
@@ -41,6 +42,21 @@ GNU Prolog is the implementation basis. No Python.
 
 ## Test and lint
 
+The `Makefile` wraps the commands below (plain make, works with GNU and BSD make); CI uses it.
+
+| Target | Does |
+|---|---|
+| `make check` | lint and run all tests |
+| `make sam` | build `build/sam` (see [cli.md](cli.md)) |
+| `make sam-test` | build `sam` and test the binary on the fixtures: exit codes 0, 1 and 2, and JSON output. `make check` tests the Prolog code, this tests the compiled executable |
+| `make embed` | regenerate `src/sam_schema_data.pl` after a schema change |
+| `make docker-check`, `docker-sam`, `docker-sam-test`, `docker-embed` | the same inside the `prolog-utilities` image (needs Docker). The Linux binaries get the suffix `-docker` (`build/sam-docker`, `build/check-docker`) so they coexist with the native ones; run `build/sam-docker` inside the image: `docker run --rm -v "$PWD:/w" -w /w --entrypoint build/sam-docker ghcr.io/codiepp/prolog-utilities:latest validate model FILE` |
+| `make clean` | remove `build/` |
+
+`PLLIB` defaults to the image's `/home/user/lib/gprolog`; set it for a local install, for example `make PLLIB=$HOME/lib/gprolog check`. `IMAGE` selects another container image.
+
+The equivalent without make:
+
 ```sh
 export PLLIB=/home/user/lib/gprolog    # adjust outside the image
 mkdir -p build && gplc -o build/check scripts/check.pl \
@@ -48,6 +64,24 @@ mkdir -p build && gplc -o build/check scripts/check.pl \
 ```
 
 `scripts/check.pl` compiles every source under `src/` and `prolog/` with `gplc -c` (this is the lint step: GNU Prolog has no formatter or linter), then loads the sources and runs all tests. It exits non-zero on any lint failure, test failure or error. CI runs the same command. The libraries are linked explicitly; `check.pl` holds a never-called reference to them so `gplc` pulls them in although the sources are consulted at run time.
+
+## Build the CLI
+
+`make sam`, or without make:
+
+```sh
+mkdir -p build && gplc -o build/sam scripts/sam_main.pl src/*.pl \
+  $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a
+build/sam validate model examples/reference-infrastructure.json
+```
+
+See [cli.md](cli.md). The binary carries the schema it was built with: `src/sam_schema_data.pl` is generated from `schemas/infrastructure.schema.json` and committed. After every schema change regenerate it with `make embed` (`test_cli_embedded_schema_is_current` fails otherwise); without make:
+
+```sh
+gplc -o build/embed_schema scripts/embed_schema.pl && build/embed_schema > src/sam_schema_data.pl
+```
+
+`scripts/sam_main.pl` is the entry point; it lives outside `src/` so that sourcing `src/` (tests, `check.pl`) does not run it.
 
 In the container:
 
