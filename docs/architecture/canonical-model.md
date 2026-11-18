@@ -3,7 +3,7 @@
 The canonical model is the central integration contract. Collectors, adapters (IaC, Kubernetes, monitoring) and system repositories normalize their data into it; nothing downstream (validation, Prolog knowledge base, reports) reads source-specific structures.
 
 - Schema: [`schemas/infrastructure.schema.json`](../../schemas/infrastructure.schema.json), JSON Schema draft 2020-12, version **1.0**.
-- Example: [`examples/minimal-snapshot.json`](../../examples/minimal-snapshot.json). A fuller reference fixture follows in #3.
+- Example: [`examples/minimal-snapshot.json`](../../examples/minimal-snapshot.json). A fuller reference fixture (three hosts, two failure domains, Kubernetes, etcd, PostgreSQL, deliberate degraded, stale and unknown observations) and a failure scenario: [reference-infrastructure.md](../examples/reference-infrastructure.md).
 - Implementation: `src/jsonutil.pl` (helpers over the pl_toolbox JSON parser), `src/jsonschema.pl` (validator), `src/snapshot.pl` (semantic checks).
 
 A **snapshot** is one JSON document: `schema_version`, `snapshot_id`, optional `system_id`, `generated_at`, a list of `entities` and a list of `relationships`.
