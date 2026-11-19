@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://code.sbclab.net/SBC/system-assurance-model/schemas/system.schema.json",
+  "title": "System repository manifest (system.json)",
+  "description": "Identifies a system repository, the engine version it needs and its entry points (issue #9, docs/architecture/repositories.md). Paths are relative to the repository root; that they stay inside it is checked by sam validate system.",
+  "type": "object",
+  "required": ["schema_version", "system_id", "engine", "model"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": "1" },
+    "system_id": {
+      "description": "The <system> of the repository name sam-<system>.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "description": { "type": "string" },
+    "engine": {
+      "type": "object",
+      "required": ["name", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "const": "system-assurance-model" },
+        "version": {
+          "description": "MAJOR.MINOR of the engine the system needs.",
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+$"
+        }
+      }
+    },
+    "model": {
+      "type": "object",
+      "required": ["infrastructure"],
+      "additionalProperties": false,
+      "properties": {
+        "infrastructure": { "$ref": "#/$defs/path" }
+      }
+    },
+    "prolog": {
+      "type": "object",
+      "required": ["entrypoint"],
+      "additionalProperties": false,
+      "properties": {
+        "entrypoint": { "$ref": "#/$defs/path" }
+      }
+    },
+    "tla": {
+      "type": "object",
+      "required": ["specification", "configuration"],
+      "additionalProperties": false,
+      "properties": {
+        "specification": { "$ref": "#/$defs/path" },
+        "configuration": { "$ref": "#/$defs/path" }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "profile": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+        "profiles": { "$ref": "#/$defs/path" },
+        "thresholds": { "$ref": "#/$defs/path" }
+      }
+    },
+    "observations": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": {
+          "description": "The sam-<system>-observations repository (issue #8). HTTPS only.",
+          "type": "string",
+          "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~/-]+$"
+        },
+        "allowed_signers": { "$ref": "#/$defs/path" }
+      }
+    }
+  },
+  "$defs": {
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._/-]+$"
+    }
+  }
+}

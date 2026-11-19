@@ -1,6 +1,6 @@
 % Entry point of the `sam` binary. Build from the repository root:
 %
-%   gplc -o build/sam scripts/sam_main.pl src/*.pl \
+%   make build-data && gplc -o build/sam scripts/sam_main.pl src/*.pl build/sam_build_data.pl \
 %     $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a
 %
 % Kept out of src/ so that sourcing src/ (tests, scripts/check.pl) does not run it.

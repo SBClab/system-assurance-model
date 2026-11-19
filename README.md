@@ -53,12 +53,12 @@ Each observation should retain its provenance, timestamp, source and quality. Fa
 
 This repository is the **generic assurance engine**. It contains no production facts, hostnames or credentials. Each modeled system lives in its **own repository** (named `sam-<system>`), which holds that system's infrastructure declarations, Prolog facts and policies, TLA+ compositions, validation profiles and selected sanitized observations.
 
-- A versioned **system manifest** (`system.yaml`) identifies the system, the engine version it needs and its entry points. The engine validates it before any reasoning or verification starts.
+- A versioned **system manifest** (`system.json`) identifies the system, the engine version it needs and its entry points. The engine validates it (`sam validate system`, `make validate-system`) before any reasoning or verification starts.
 - A system repository **pins the engine as a git submodule** at `engine/`. The engine never references system repositories.
 - The same engine version can validate any number of systems without modification, and each system has independent versioning and access control.
 - Every validation result records the engine and system revisions it used.
 
-See [docs/architecture/repositories.md](docs/architecture/repositories.md) for ownership boundaries and the system repository layout. `SBC/sam-test1` is the first test system repository.
+See [docs/architecture/repositories.md](docs/architecture/repositories.md) for ownership boundaries and the system repository layout. `SBC/sam-test1` and `SBC/sam-test2` are the test system repositories; `SBC/sam-acceptance_tests` validates both with one engine.
 
 ### Main Components
 

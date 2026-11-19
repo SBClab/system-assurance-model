@@ -1,0 +1,18 @@
+{
+  "schema_version": "1",
+  "system_id": "alpha",
+  "description": "Example system with every manifest section (engine tests, issue #9).",
+  "engine": { "name": "system-assurance-model", "version": "0.1" },
+  "model": { "infrastructure": "model/infrastructure.json" },
+  "prolog": { "entrypoint": "prolog/load.pl" },
+  "tla": { "specification": "tla/System.tla", "configuration": "tla/System.cfg" },
+  "validation": {
+    "profile": "standard",
+    "profiles": "validation/profiles.json",
+    "thresholds": "validation/thresholds.json"
+  },
+  "observations": {
+    "repository": "https://code.example.org/sam/sam-alpha-observations.git",
+    "allowed_signers": "observers/allowed_signers"
+  }
+}

@@ -37,7 +37,7 @@ GNU Prolog is the implementation basis. No Python.
   java -cp ext/tla2tools.jar tlc2.TLC -config tla/<Spec>.cfg tla/<Spec>.tla
   ```
 
-  `make tla-check` runs the engine's own models (`tla/modules/ObserverProtocol.tla`, [docs/formal/observer-protocol.md](formal/observer-protocol.md)); `JAVA=...` selects the runtime. From a system repository the jar is `engine/ext/tla2tools.jar`. The vendored jar is TLC 2.19 (8 August 2024, rev `5a47802`), pinned by checksum (SHA-256 `7a081106cccc86a6f739bfc1f79c0240758b08fd863b3ee9cb5634f958da73f6`). Update both values whenever the jar is replaced, and record the checker version in validation results (#9). Verified with OpenJDK 27; the CI image `prolog-utilities` still has no Java.
+  `make tla-check` runs the engine's own models (`tla/modules/ObserverProtocol.tla`, [docs/formal/observer-protocol.md](formal/observer-protocol.md)); `JAVA=...` selects the runtime. From a system repository the jar is `engine/ext/tla2tools.jar`. The vendored jar is TLC 2.19 (8 August 2024, rev `5a47802`), pinned by checksum (SHA-256 `7a081106cccc86a6f739bfc1f79c0240758b08fd863b3ee9cb5634f958da73f6`). Update both values whenever the jar is replaced, and record the checker version in validation results (#20). Verified with OpenJDK 27; the CI image `prolog-utilities` still has no Java.
 - No runtime dependency on Prometheus, Kubernetes or a specific infrastructure provider; those are optional adapters. There is no package manager: dependencies are vendored under `prolog/libraries/` or provided by the image.
 
 ## Test and lint
@@ -52,6 +52,8 @@ The `Makefile` wraps the commands below (plain make, works with GNU and BSD make
 | `make collect` | build `build/sam-collect`, the hardware inventory collector (see below) |
 | `make collect-test` | build `sam` and `sam-collect` and test the collector binary: replay of every fixture, collecting this machine for real, and capture-then-replay giving the identical snapshot |
 | `make embed` | regenerate `src/sam_schema_data.pl` after a schema change |
+| `make build-data` | write `build/sam_build_data.pl` (not committed): the engine commit and whether the tree has changes, linked into `sam` and `sam-collect` and loaded by `check`; those targets run it themselves. Outside a git checkout the commit is unknown |
+| `make validate-system SYSTEM=<dir> [FORMAT=json]` | validate a system repository with its revisions and engine pin; see [architecture/repositories.md](architecture/repositories.md#validating-a-system-repository) |
 | `make docker-check`, `docker-sam`, `docker-sam-test`, `docker-collect`, `docker-collect-test`, `docker-embed` | the same inside the `prolog-utilities` image (needs Docker). The Linux binaries get the suffix `-docker` (`build/sam-docker`, `build/check-docker`) so they coexist with the native ones; run `build/sam-docker` inside the image: `docker run --rm -v "$PWD:/w" -w /w --entrypoint build/sam-docker ghcr.io/codiepp/prolog-utilities:latest validate model FILE` |
 | `make clean` | remove `build/` |
 
@@ -61,7 +63,7 @@ The equivalent without make:
 
 ```sh
 export PLLIB=/home/user/lib/gprolog    # adjust outside the image
-mkdir -p build && gplc -o build/check scripts/check.pl \
+make build-data && gplc -o build/check scripts/check.pl \
   $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a && build/check
 ```
 
@@ -72,18 +74,18 @@ mkdir -p build && gplc -o build/check scripts/check.pl \
 `make sam`, or without make:
 
 ```sh
-mkdir -p build && gplc -o build/sam scripts/sam_main.pl src/*.pl \
+make build-data && gplc -o build/sam scripts/sam_main.pl src/*.pl build/sam_build_data.pl \
   $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a
 build/sam validate model examples/reference-infrastructure.json
 ```
 
-See [cli.md](cli.md). The binary carries the schema it was built with: `src/sam_schema_data.pl` is generated from `schemas/infrastructure.schema.json` and committed. After every schema change regenerate it with `make embed` (`test_cli_embedded_schema_is_current` fails otherwise); without make:
+See [cli.md](cli.md). The binary carries the schemas it was built with: `src/sam_schema_data.pl` is generated from `schemas/infrastructure.schema.json` and `schemas/system.schema.json` and committed. After every schema change regenerate it with `make embed` (`test_cli_embedded_schema_is_current` and `test_system_embedded_manifest_schema_is_current` fail otherwise); without make:
 
 ```sh
 gplc -o build/embed_schema scripts/embed_schema.pl && build/embed_schema > src/sam_schema_data.pl
 ```
 
-`scripts/sam_main.pl` is the entry point; it lives outside `src/` so that sourcing `src/` (tests, `check.pl`) does not run it.
+`scripts/sam_main.pl` is the entry point; it lives outside `src/` so that sourcing `src/` (tests, `check.pl`) does not run it. `build/sam_build_data.pl` holds `sam_build(Commit, Dirty)`; `sam validate system` reports it and checks it against `--engine-pin`.
 
 In the container:
 
@@ -98,7 +100,7 @@ docker run --rm -v "$PWD:/w" -w /w -e PLLIB=/home/user/lib/gprolog \
 `make collect` builds `build/sam-collect`, the hardware inventory collector ([architecture/collector-interface.md](architecture/collector-interface.md)); without make:
 
 ```sh
-mkdir -p build && gplc -o build/sam-collect scripts/collect_main.pl src/*.pl collectors/*/*.pl \
+make build-data && gplc -o build/sam-collect scripts/collect_main.pl src/*.pl build/sam_build_data.pl collectors/*/*.pl \
   $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a
 build/sam-collect > snapshot.json && build/sam validate model snapshot.json
 ```

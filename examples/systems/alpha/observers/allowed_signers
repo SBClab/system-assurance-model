@@ -1,0 +1,1 @@
+# host id -> observer signing key (ssh-keygen -Y verify format, issue #8). No keys in this example.

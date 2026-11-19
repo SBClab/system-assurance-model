@@ -1,6 +1,6 @@
 % Entry point of the `sam-collect` binary. Build from the repository root:
 %
-%   gplc -o build/sam-collect scripts/collect_main.pl src/*.pl collectors/*/*.pl \
+%   make build-data && gplc -o build/sam-collect scripts/collect_main.pl src/*.pl build/sam_build_data.pl collectors/*/*.pl \
 %     $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a
 %
 % (the Makefile target is `make collect`). Kept out of src/ and collectors/ so
