@@ -9,8 +9,8 @@ This repository is the **generic assurance engine**. System-specific data lives 
 | `docs/` | Architecture, collector, security and policy documentation |
 | `schemas/` | JSON Schemas for the canonical model and the system manifest (the integration contracts) |
 | `examples/` | Small reference fixtures shared by all tests (synthetic, never production data); `examples/invalid/` holds one deliberately broken snapshot per defect |
-| `src/` | GNU Prolog: JSON helpers, JSON Schema subset validator, snapshot validation, snapshot-to-Prolog adapter (`kb_load.pl`), CLI (`sam`) |
-| `prolog/generic/` | Generic reasoning rules of the knowledge base (`kb_*.pl`), independent of any system; see [architecture/prolog-model.md](architecture/prolog-model.md) |
+| `src/` | GNU Prolog: metric registry (`telemetry.pl`), JSON helpers, JSON Schema subset validator, snapshot validation, snapshot-to-Prolog adapter (`kb_load.pl`), CLI (`sam`) |
+| `prolog/generic/` | Generic reasoning rules of the knowledge base (`kb_*.pl`; hardware health in `kb_health.pl`), independent of any system; see [architecture/prolog-model.md](architecture/prolog-model.md) |
 | `prolog/libraries/` | Reusable Prolog libraries |
 | `tla/modules/` | Reusable TLA+ modules; system compositions live in system repos |
 | `ext/` | Vendored external tools: `tla2tools.jar` (TLA+ tools, includes the TLC model checker) |

@@ -11,6 +11,11 @@
 %                                                known fact; Interval is
 %                                                collection_interval_s or none
 %   kb_attr_unknown(Id, Attr, Epoch)             fact with status unknown (no value)
+%   kb_obs(Host, Comp, Metric, Value, Status, Epoch, Interval)
+%                                                telemetry observation (schema 1.1); Epoch is observed_at
+%   kb_obs_unknown(Host, Comp, Metric, Epoch)    observation with status unknown (no value)
+%   kb_obs_raw(Host, Comp, Metric)               an object-valued observation (raw source data):
+%                                                only its existence is loaded, not the object
 %
 % Epoch values are seconds since 1970-01-01T00:00:00Z. Source, provenance and
 % quality stay in the snapshot; the KB does not carry them.
@@ -20,6 +25,9 @@
 :- dynamic(kb_relationship/4).
 :- dynamic(kb_attr/6).
 :- dynamic(kb_attr_unknown/3).
+:- dynamic(kb_obs/7).
+:- dynamic(kb_obs_unknown/4).
+:- dynamic(kb_obs_raw/3).
 
 % kb_reset: remove every fact of the loaded snapshot.
 kb_reset :-
@@ -27,7 +35,10 @@ kb_reset :-
     retractall(kb_entity(_, _)),
     retractall(kb_relationship(_, _, _, _)),
     retractall(kb_attr(_, _, _, _, _, _)),
-    retractall(kb_attr_unknown(_, _, _)).
+    retractall(kb_attr_unknown(_, _, _)),
+    retractall(kb_obs(_, _, _, _, _, _, _)),
+    retractall(kb_obs_unknown(_, _, _, _)),
+    retractall(kb_obs_raw(_, _, _)).
 
 % kb_load_file(+File, -Errors): parse, validate (structure and semantics) and
 % load. Errors == [] means the KB now holds the snapshot; otherwise the KB is
@@ -52,7 +63,11 @@ kb_load_snapshot(Snap) :-
     json_get(Snap, entities, Entities),
     forall(member(E, Entities), kb_load_entity(E)),
     json_get(Snap, relationships, Rels),
-    forall(member(R, Rels), kb_load_relationship(R)).
+    forall(member(R, Rels), kb_load_relationship(R)),
+    (   json_get(Snap, observations, Obs)
+    ->  forall(member(O, Obs), kb_load_observation(O))
+    ;   true
+    ).
 
 kb_load_entity(E) :-
     json_get(E, id, Id),
@@ -106,3 +121,20 @@ kb_digits(Cs, Start, Len, N) :-
     length(Sub, Len),
     append(Sub, _, Rest),
     number_codes(N, Sub).
+
+kb_load_observation(O) :-
+    json_get(O, host_id, Host),
+    json_get(O, component_id, Comp),
+    json_get(O, metric, Metric),
+    json_get(O, status, Status),
+    json_get(O, observed_at, Ts),
+    kb_epoch(Ts, Epoch),
+    (   Status == unknown
+    ->  assertz(kb_obs_unknown(Host, Comp, Metric, Epoch))
+    ;   json_get(O, value, Value),
+        (   Value = json(_)
+        ->  assertz(kb_obs_raw(Host, Comp, Metric))
+        ;   (   json_get(O, collection_interval_s, Interval) -> true ; Interval = none ),
+            assertz(kb_obs(Host, Comp, Metric, Value, Status, Epoch, Interval))
+        )
+    ).

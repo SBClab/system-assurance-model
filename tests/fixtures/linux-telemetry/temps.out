@@ -1,0 +1,11 @@
+/sys/class/thermal/thermal_zone0/type:acpitz
+/sys/class/thermal/thermal_zone0/temp:27800
+/sys/class/thermal/thermal_zone1/type:x86_pkg_temp
+/sys/class/thermal/thermal_zone1/temp:46000
+/sys/class/hwmon/hwmon1/name:nvme
+/sys/class/hwmon/hwmon1/temp1_input:39850
+/sys/class/hwmon/hwmon2/name:coretemp
+/sys/class/hwmon/hwmon2/temp1_input:47000
+/sys/class/hwmon/hwmon2/temp2_input:44000
+/sys/class/hwmon/hwmon3/name:iwlwifi_1
+/sys/class/hwmon/hwmon3/temp1_input:51000

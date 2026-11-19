@@ -49,7 +49,7 @@ All commands work for an unprivileged user, with these limits:
 
 ## Not collected
 
-Per-DIMM memory data, NUMA topology, CPU caches (only in `platform_data` as `lscpu` prints them), SMART and temperature (#7), LXC, LXD and systemd-nspawn containers, container state of `nixos-container`, Kubernetes pods, network counters, routes, USB devices, firmware versions.
+Per-DIMM memory data, NUMA topology, CPU caches (only in `platform_data` as `lscpu` prints them), per-sensor temperatures, LXC, LXD and systemd-nspawn containers, container state of `nixos-container`, Kubernetes pods, network counters, routes, USB devices, firmware versions.
 
 ## Requirements
 
@@ -73,3 +73,20 @@ Parsers were checked against real output of these systems; the binary was built 
 GNU Prolog on a 32-bit machine has `max_integer` 2^28-1 (268435455), and a byte count of a disk or of the memory is larger. The collector reads such a number as a float, which is exact up to 2^53, and writes it as an integer (`500107862016`, not `5.0e11`). The schema validator (`src/jsonschema.pl`) accepts a float without fraction as `integer`. On 64-bit nothing changes. The helpers are `collector_number/2`, `collector_mul/3`, `collector_add/3` and `collector_whole/1` in `collectors/common/collector_text.pl`.
 
 Not 32-bit safe: the Prolog model of ticket #5 (`kb_epoch/2` computes Unix seconds above 2^28) and the unit tests with literals larger than 2^28 (`tests/test_kb_load.pl`, parts of `tests/test_collector_*.pl`), so `make check` does not even load there. Run `make check` on a 64-bit machine; on armv7 use `make collect-test`.
+
+## Telemetry (`--telemetry`)
+
+| Command | Metrics |
+|---|---|
+| `cat /proc/loadavg` | `load_average_1m`, `_5m`, `_15m` |
+| `cat /proc/uptime` | `uptime_seconds` |
+| `grep -H . /sys/class/thermal/thermal_zone*/type .../temp /sys/class/hwmon/hwmon*/name .../temp*_input` | `cpu_temperature`, `board_temperature` |
+| `cat /proc/net/dev` | `net_rx_bytes`, `net_tx_bytes`, `net_rx_errors`, `net_tx_errors`, `net_rx_dropped`, `net_tx_dropped` |
+| `cat /proc/diskstats` | `disk_read_bytes`, `disk_write_bytes`, `disk_io_busy_ms` |
+| `smartctl --scan --json`, `smartctl --json -a -d TYPE /dev/DEV` | SMART, see [smartmontools.md](smartmontools.md) |
+
+Temperature sensors are classified by the chip name: `coretemp`, `k10temp`, `zenpower`, `x86_pkg_temp`, `cpu_thermal`, `soc_thermal` and similar are the CPU; `acpitz`, `pch_*`, `nct*`, `it87` and similar the mainboard. Other chips (nvme, wifi, gpu, battery) are ignored; the disk temperature comes from smartctl. The maximum of each class is reported. Readings outside -100 to 250 °C are dropped. Sectors in `/proc/diskstats` are 512 bytes. Parsers checked against real `/proc` output of Debian, NixOS, Armbian, Bianbu (riscv64) and Ubuntu (armv7) hosts.
+
+The fixtures `tests/fixtures/linux-telemetry` and `linux-telemetry-nosmart` are synthetic (see their README entry).
+
+The 32-bit limit applies to the Prolog model of #5 and to the health rules (Unix seconds above 2^28), not to the collector: the byte counters are handled as described above.

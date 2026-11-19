@@ -3,7 +3,7 @@
   "$id": "https://code.sbclab.net/SBC/system-assurance-model/schemas/infrastructure.schema.json",
   "title": "System Assurance Model infrastructure snapshot",
   "description": "Canonical, versioned representation of infrastructure entities and relationships. See docs/architecture/canonical-model.md.",
-  "x-schema-version": "1.0",
+  "x-schema-version": "1.1",
   "type": "object",
   "required": ["schema_version", "snapshot_id", "generated_at", "entities", "relationships"],
   "additionalProperties": false,
@@ -17,7 +17,12 @@
     "system_id": { "$ref": "#/$defs/text" },
     "generated_at": { "$ref": "#/$defs/timestamp" },
     "entities": { "type": "array", "items": { "$ref": "#/$defs/entity" } },
-    "relationships": { "type": "array", "items": { "$ref": "#/$defs/relationship" } }
+    "relationships": { "type": "array", "items": { "$ref": "#/$defs/relationship" } },
+    "observations": {
+      "description": "Time-sensitive telemetry about components (SMART, temperatures, load, counters), independent of the inventory. Schema 1.1 and later. See docs/architecture/telemetry-model.md.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/observation" }
+    }
   },
   "$defs": {
     "text": { "type": "string", "minLength": 1 },
@@ -48,6 +53,12 @@
       "description": "Seconds between collections, for periodically observed data.",
       "type": "integer",
       "minimum": 1
+    },
+
+    "metric": {
+      "description": "Metric identifier from the registry in src/telemetry.pl, e.g. temperature.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
     },
 
     "entity_type": {
@@ -132,6 +143,52 @@
         "status": { "const": "unknown" },
         "source": { "$ref": "#/$defs/text" },
         "timestamp": { "$ref": "#/$defs/timestamp" },
+        "collection_interval_s": { "$ref": "#/$defs/collection_interval_s" },
+        "provenance": { "$ref": "#/$defs/text" },
+        "quality": { "$ref": "#/$defs/quality" }
+      }
+    },
+
+    "observation": {
+      "description": "One telemetry observation of one metric of one component. Either a known observation (has a value and a unit) or an unknown one (has no value).",
+      "oneOf": [
+        { "$ref": "#/$defs/known_observation" },
+        { "$ref": "#/$defs/unknown_observation" }
+      ]
+    },
+
+    "known_observation": {
+      "type": "object",
+      "required": ["host_id", "component_id", "metric", "value", "unit", "status", "source", "observed_at", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "host_id": { "$ref": "#/$defs/id" },
+        "component_id": { "$ref": "#/$defs/id" },
+        "metric": { "$ref": "#/$defs/metric" },
+        "value": { "type": ["string", "number", "boolean", "object"] },
+        "unit": { "$ref": "#/$defs/text" },
+        "status": { "enum": ["observed", "derived", "assumed"] },
+        "source": { "$ref": "#/$defs/text" },
+        "observed_at": { "$ref": "#/$defs/timestamp" },
+        "collection_interval_s": { "$ref": "#/$defs/collection_interval_s" },
+        "provenance": { "$ref": "#/$defs/text" },
+        "quality": { "$ref": "#/$defs/quality" }
+      }
+    },
+
+    "unknown_observation": {
+      "description": "Nothing could be observed. It carries no value; provenance says why (command missing, permission denied, not reported).",
+      "type": "object",
+      "required": ["host_id", "component_id", "metric", "status", "source", "observed_at", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "host_id": { "$ref": "#/$defs/id" },
+        "component_id": { "$ref": "#/$defs/id" },
+        "metric": { "$ref": "#/$defs/metric" },
+        "unit": { "$ref": "#/$defs/text" },
+        "status": { "const": "unknown" },
+        "source": { "$ref": "#/$defs/text" },
+        "observed_at": { "$ref": "#/$defs/timestamp" },
         "collection_interval_s": { "$ref": "#/$defs/collection_interval_s" },
         "provenance": { "$ref": "#/$defs/text" },
         "quality": { "$ref": "#/$defs/quality" }

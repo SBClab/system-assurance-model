@@ -64,7 +64,8 @@ sam-test: sam
 	exit $$fail
 
 # Black-box test of sam-collect: the fixtures are replayed (no command runs) and must
-# give valid snapshots; then this machine is collected for real and the capture of that
+# give valid snapshots (the telemetry ones with --telemetry); then this machine is collected
+# for real, with and without telemetry, and the capture of that
 # run, replayed, must give the identical snapshot.
 collect-test: sam collect
 	@fail=0; \
@@ -79,6 +80,12 @@ collect-test: sam collect
 	  $(COLLECT) --replay $$d > build/replay.json 2>/dev/null; \
 	  expect 0 $(SAM) validate model build/replay.json; \
 	done; \
+	for d in tests/fixtures/linux-telemetry tests/fixtures/linux-telemetry-nosmart; do \
+	  expect 0 $(COLLECT) --replay $$d --telemetry --interval 300; \
+	  $(COLLECT) --replay $$d --telemetry --interval 300 > build/replay.json 2>/dev/null || true; \
+	  expect 0 $(SAM) validate model build/replay.json; \
+	done; \
+	expect 2 $(COLLECT) --interval 0 --telemetry; \
 	rm -rf build/collect-capture; \
 	rc=0; $(COLLECT) --capture build/collect-capture > build/real.json 2>build/real.err || rc=$$?; \
 	if [ $$rc -le 1 ]; then echo "ok   [$$rc] collect this machine"; else echo "FAIL [exit $$rc] collect this machine"; cat build/real.err; fail=1; fi; \
@@ -86,6 +93,9 @@ collect-test: sam collect
 	$(COLLECT) --replay build/collect-capture > build/real-replay.json 2>/dev/null || true; \
 	if cmp -s build/real.json build/real-replay.json; then echo "ok   replay of the capture equals the collection"; \
 	else echo "FAIL replay of the capture differs from the collection"; fail=1; fi; \
+	rc=0; $(COLLECT) --telemetry --interval 300 > build/real-telemetry.json 2>build/real-telemetry.err || rc=$$?; \
+	if [ $$rc -le 1 ]; then echo "ok   [$$rc] collect this machine with telemetry"; else echo "FAIL [exit $$rc] collect this machine with telemetry"; cat build/real-telemetry.err; fail=1; fi; \
+	expect 0 $(SAM) validate model build/real-telemetry.json; \
 	exit $$fail
 
 check:

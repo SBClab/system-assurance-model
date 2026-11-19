@@ -11,3 +11,7 @@ Each directory holds the raw output of the commands of one collector run, in the
 Fixtures must never contain real host names, addresses, serial numbers or other production facts. Capture on a test machine, or sanitize and review every file before adding it.
 
 To add a platform or architecture: run `sam-collect --capture tests/fixtures/<name>` on it, sanitize, and add a replay test.
+
+## Telemetry fixtures
+
+`linux-telemetry/` and `linux-telemetry-nosmart/` extend the inventory of `linux-arm64-debian13` for `sam-collect --telemetry` (the inventory of `linux-telemetry` is replaced by four disks, `sda`, `sdb`, `nvme0n1`, `sdc`). **Synthetic**: the `/proc` and `/sys` files have the real format (checked against captured output of several hosts) with invented values; the `smartctl` JSON follows the documented smartmontools 7.x structure with invented models and serial numbers (`SN-...`). `sdb` has reallocated and pending sectors (degraded), `nvme0` is a healthy NVMe, `sdc` is not listed by the scan. `linux-telemetry-nosmart/` is the same without the `smart_*` outputs (smartctl not installed).

@@ -44,7 +44,7 @@ No command needs root. `kenv` shows SMBIOS data to every user. `jls` lists the j
 
 ## Not collected
 
-Per-DIMM data, SMART and temperature (#7), bhyve virtual machines, `vm-bhyve` and `bastille` metadata, GPU memory, CPU sockets and packages, network counters.
+Per-DIMM data, per-sensor temperatures, bhyve virtual machines, `vm-bhyve` and `bastille` metadata, GPU memory, CPU sockets and packages, network counters.
 
 ## Requirements
 
@@ -57,3 +57,15 @@ Base system tools only, plus `zpool` (OpenZFS) and `podman` where installed. Dev
 | FreeBSD 14.3 | amd64 | built natively with GNU Prolog 1.6.0: `make check` (173 tests), `make sam-test` and `make collect-test` pass; the real collection is a valid snapshot, exit 0. Real output of all commands (unprivileged user) is the basis of the sanitized fixture `tests/fixtures/freebsd-amd64-14.3` |
 
 The collector itself has **not been compiled or run natively on FreeBSD** by the author of this document: the build there is done manually (`make collect`, GNU Prolog 1.5 or later and the pl_toolbox and pl_regexp libraries as described in [development.md](../development.md)). After building, run `make collect-test` on the FreeBSD machine: it replays all fixtures and collects the machine for real.
+
+## Telemetry (`--telemetry`)
+
+| Command | Metrics |
+|---|---|
+| `sysctl vm.loadavg kern.boottime; date -u +%s` | `load_average_*`, `uptime_seconds` (now minus boot time) |
+| `sysctl dev.cpu hw.acpi.thermal \| grep temperature` | `cpu_temperature` (`dev.cpu.N.temperature`, maximum), `board_temperature` (ACPI thermal zones; absent on many machines: unknown) |
+| `netstat -ibn` | `net_rx_bytes`, `net_tx_bytes`, `net_rx_errors`, `net_tx_errors`, `net_rx_dropped` (the `<Link#N>` rows; counters are read from the end of the row because some interfaces have no address column; a `*` after the name, meaning down, is dropped) |
+| `iostat -x -I` | `disk_read_bytes`, `disk_write_bytes` (kilobytes since boot times 1024), `disk_io_busy_ms` (seconds busy times 1000) |
+| `smartctl --scan --json`, `smartctl --json -a -d TYPE /dev/DEV` | SMART, see [smartmontools.md](smartmontools.md) |
+
+`smartctl` is in the `smartmontools` package (`/usr/local/sbin`) and needs root. No transmit-drop counter is available from `netstat -ibn`. Parsers checked against real FreeBSD 14.3 output.

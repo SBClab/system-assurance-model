@@ -188,3 +188,12 @@ collector_mul(A, B, C) :-
 % collector_whole(+N): an integer, or a float without fraction (an oversized integer)
 collector_whole(N) :- integer(N), !.
 collector_whole(N) :- float(N), N =:= float_integer_part(N).
+
+% collector_to_int(+Number, -Integer): truncated; a float beyond max_integer (32-bit) stays whole
+collector_to_int(N, I) :- integer(N), !, I = N.
+collector_to_int(N, I) :- catch(I is truncate(N), _, I is float_integer_part(N)).
+
+% collector_max(+Numbers, -Max): fails for []
+collector_max([N|T], Max) :- collector_max(T, N, Max).
+collector_max([], M, M).
+collector_max([N|T], M0, M) :- ( N > M0 -> collector_max(T, N, M) ; collector_max(T, M0, M) ).

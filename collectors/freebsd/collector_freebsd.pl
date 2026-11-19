@@ -52,6 +52,10 @@ collector_freebsd_parse(df, T, I) :- collector_posix_df(T, I).
 collector_freebsd_parse(zpool, T, I) :- collector_posix_zpool(T, I).
 collector_freebsd_parse(jails, T, I) :- collector_freebsd_jails(T, I).
 collector_freebsd_parse(podman, T, I) :- collector_posix_containers(podman, T, I).
+collector_freebsd_parse(uptime_load, T, I) :- collector_bsd_uptime_load(T, I).
+collector_freebsd_parse(temps, T, I) :- collector_freebsd_temps(T, I).
+collector_freebsd_parse(netstat, T, I) :- collector_freebsd_netstat(T, I).
+collector_freebsd_parse(iostat, T, I) :- collector_freebsd_iostat(T, I).
 
 % freebsd-version -ku: the installed kernel, then the userland version
 collector_freebsd_os_version([Kernel, User|_], [host(os_name, 'FreeBSD'), host(os_version, User),
@@ -204,3 +208,26 @@ collector_freebsd_jails(Lines, Items) :-
               memberchk(jid-Jid, Pairs), memberchk(name-Name, Pairs), memberchk(path-Path, Pairs),
               atom_concat('jail-', Name, Key) ),
             Items).
+
+% --- telemetry (issue #7), only with --telemetry ----------------------------------------
+
+collector_freebsd_telemetry_command(uptime_load, 'sysctl vm.loadavg kern.boottime; date -u +%s').
+collector_freebsd_telemetry_command(temps, 'sysctl dev.cpu hw.acpi.thermal | grep temperature || true').
+collector_freebsd_telemetry_command(netstat, 'netstat -ibn').
+collector_freebsd_telemetry_command(iostat, 'iostat -x -I').
+
+
+collector_freebsd_metric_source(load_average_1m, uptime_load).
+collector_freebsd_metric_source(load_average_5m, uptime_load).
+collector_freebsd_metric_source(load_average_15m, uptime_load).
+collector_freebsd_metric_source(uptime_seconds, uptime_load).
+collector_freebsd_metric_source(cpu_temperature, temps).
+collector_freebsd_metric_source(board_temperature, temps).
+collector_freebsd_metric_source(net_rx_bytes, netstat).
+collector_freebsd_metric_source(net_tx_bytes, netstat).
+
+% an NVMe controller (nvme0) reports on its disks nda0 or nvd0
+collector_freebsd_smart_alias(Dev, Dev).
+collector_freebsd_smart_alias(Dev, Disk) :-
+    collector_prefix(nvme, Dev, N), collector_all_digits_atom(N),
+    ( atom_concat(nda, N, Disk) ; atom_concat(nvd, N, Disk) ).

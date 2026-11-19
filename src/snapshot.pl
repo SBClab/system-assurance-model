@@ -7,7 +7,7 @@
 %      schema version compatibility)
 
 % Newest schema version this engine understands (major, minor).
-snapshot_supported_version(1, 0).
+snapshot_supported_version(1, 1).
 
 snapshot_entity_type(site).
 snapshot_entity_type(rack).
@@ -57,8 +57,13 @@ snapshot_semantic_errors(Snap, Errors) :-
     snapshot_entity_errors(Entities, 0, [], E1),
     snapshot_index(Entities, Index),
     snapshot_rel_errors(Rels, 0, Index, E2),
+    (   json_get(Snap, observations, Obs)
+    ->  snapshot_observation_errors(Version, Obs, Index, E3)
+    ;   E3 = []
+    ),
     append(E0, E1, E01),
-    append(E01, E2, Errors).
+    append(E01, E2, E012),
+    append(E012, E3, Errors).
 
 snapshot_version_errors(Version, Errors) :-
     atom_codes(Version, Cs),
@@ -141,4 +146,71 @@ snapshot_type_error(Rel, End, Type, Allowed, P, Errors) :-
     ;   format_to_atom(M, '~w: ~w entity of type ~w is not allowed, expected one of ~w',
                        [Rel, End, Type, Allowed]),
         Errors = [error(P, M)]
+    ).
+
+% --- observations (schema 1.1, src/telemetry.pl) ------------------------------------
+
+% An observation needs schema 1.1; its metric must be in the registry with the
+% component type, unit and value type of the registry; host and component must exist.
+snapshot_observation_errors(Version, Obs, Index, Errors) :-
+    (   Obs == []
+    ->  Errors = []
+    ;   snapshot_version_minor(Version, Minor), Minor >= 1
+    ->  snapshot_obs_errors(Obs, 0, Index, Errors)
+    ;   format_to_atom(M, 'observations need schema version 1.1 or later, the snapshot declares ~w', [Version]),
+        Errors = [error('/observations', M)]
+    ).
+
+snapshot_version_minor(Version, Minor) :-
+    atom_codes(Version, Cs),
+    append(_, [46|MinorCs], Cs), !,
+    number_codes(Minor, MinorCs).
+
+snapshot_obs_errors([], _, _, []).
+snapshot_obs_errors([O|T], N, Index, Errors) :-
+    format_to_atom(P, '/observations/~w', [N]),
+    json_get(O, host_id, Host),
+    json_get(O, component_id, Comp),
+    json_get(O, metric, Metric),
+    json_get(O, status, Status),
+    snapshot_obs_target(Host, Comp, Metric, P, Index, E1),
+    snapshot_obs_value(Metric, Status, O, P, E2),
+    N1 is N + 1,
+    snapshot_obs_errors(T, N1, Index, Rest),
+    append(E1, E2, E12),
+    append(E12, Rest, Errors).
+
+snapshot_obs_target(Host, Comp, Metric, P, Index, Errors) :-
+    (   memberchk(Host-host, Index) -> E1 = []
+    ;   format_to_atom(M1, 'host_id ~w is not a host of the snapshot', [Host]),
+        atom_concat(P, '/host_id', P1), E1 = [error(P1, M1)]
+    ),
+    (   telemetry_metric(Metric, Type, _, _, _)
+    ->  (   memberchk(Comp-Type, Index) -> E2 = []
+        ;   memberchk(Comp-Other, Index)
+        ->  format_to_atom(M2, 'metric ~w is measured on a ~w, not on ~w (a ~w)', [Metric, Type, Comp, Other]),
+            atom_concat(P, '/component_id', P2), E2 = [error(P2, M2)]
+        ;   format_to_atom(M2, 'component_id ~w is not an entity of the snapshot', [Comp]),
+            atom_concat(P, '/component_id', P2), E2 = [error(P2, M2)]
+        )
+    ;   format_to_atom(M2, 'unknown metric ~w (see src/telemetry.pl)', [Metric]),
+        atom_concat(P, '/metric', P2), E2 = [error(P2, M2)]
+    ),
+    append(E1, E2, Errors).
+
+% unit and value type of the registry; an unknown observation has no value
+snapshot_obs_value(Metric, Status, O, P, Errors) :-
+    (   telemetry_metric(Metric, _, Unit, Type, _)
+    ->  (   json_get(O, unit, U), U \== Unit
+        ->  format_to_atom(M1, 'metric ~w is measured in ~w, not ~w', [Metric, Unit, U]),
+            atom_concat(P, '/unit', P1), E1 = [error(P1, M1)]
+        ;   E1 = []
+        ),
+        (   Status \== unknown, json_get(O, value, V), \+ telemetry_value_ok(Type, V)
+        ->  format_to_atom(M2, 'metric ~w has value type ~w', [Metric, Type]),
+            atom_concat(P, '/value', P2), E2 = [error(P2, M2)]
+        ;   E2 = []
+        ),
+        append(E1, E2, Errors)
+    ;   Errors = []
     ).

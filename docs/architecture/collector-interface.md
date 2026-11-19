@@ -3,7 +3,7 @@
 Collectors observe the hardware and operating system of the machine they run on and turn what they see into a **canonical snapshot** ([canonical-model.md](canonical-model.md), schema 1.0). One program, `sam-collect`, implements the same logical interface for every platform: [Linux](../collectors/linux.md), [FreeBSD](../collectors/freebsd.md) and, minimally, [macOS](../collectors/macos.md).
 
 ```sh
-sam-collect [--host-id host:NAME] [--capture DIR | --replay DIR]
+sam-collect [--host-id host:NAME] [--telemetry [--interval SECONDS]] [--capture DIR | --replay DIR]
 sam-collect --version | --help
 ```
 
@@ -11,6 +11,8 @@ It prints one snapshot (JSON) on standard output and notes about failed commands
 
 | Option | Meaning |
 |---|---|
+| `--telemetry` | also collect telemetry (SMART, temperatures, load, uptime, I/O and network counters) as `observations`; the snapshot then declares schema 1.1. Off by default: smartctl needs privileges and the data ages in minutes, the inventory in months. See [telemetry-model.md](telemetry-model.md) |
+| `--interval SECONDS` | with `--telemetry`: the collection interval of the observations (`collection_interval_s`), from which freshness is derived. Without it the metric class default applies |
 | `--host-id host:NAME` | Use this (declared) id for the host instead of one derived from its name. The components are named after it |
 | `--capture DIR` | Also store the raw output of every command in `DIR`. This is the only thing the collector ever writes. It is how the parser test fixtures are recorded |
 | `--replay DIR` | Run **no command**: read a directory written by `--capture` and produce the snapshot of the host it was captured on. Offline analysis and tests |
@@ -87,7 +89,7 @@ Names are the same on every platform; a platform that cannot provide one reports
 
 Sizes are exact bytes. `platform_data` keeps the original platform-specific data that normalization would lose (every `lscpu` field, the `geom` provider fields, the `ifconfig` flags and groups, the kernel's link type). The canonical fields are the common subset; consumers that need more read `platform_data`.
 
-`pool_state` is the ZFS pool state as `zpool` prints it, not a health judgement; health and SMART data are #7.
+`pool_state` is the ZFS pool state as `zpool` prints it, not a health judgement; health and SMART data are telemetry observations, see [telemetry-model.md](telemetry-model.md).
 
 ## Failure and missing information
 
@@ -138,3 +140,15 @@ The tables in the platform documents list every command and its limits.
 | Fixtures and their origin | `tests/fixtures/` and its README |
 
 Platforms on which the full checks and the binary were run are listed in the platform documents.
+
+## Telemetry (`--telemetry`)
+
+With `--telemetry` the collector runs a second allowlist, per platform, `collector_<p>_telemetry_command/2`, and then `smartctl`: one `smartctl --scan --json`, and for every scanned device `smartctl --json -a -d TYPE /dev/DEV`. These commands are named `smart_scan` and `smart_<dev>`, so `--capture` and `--replay` store and read them like the others. All are optional; a failure is an entry in standard error, not a reason to stop, and the observation of every affected metric is `unknown` with the reason ([smartmontools.md](../collectors/smartmontools.md)).
+
+Telemetry parsers return `obs(Target, Metric, Value)` items (`Target`: `host`, `cpu`, `disk(Dev)`, `nic(Name)`); `collectors/common/collector_observe.pl` resolves them to the entities of the same snapshot, builds the observations, and adds an unknown observation for every expected metric that is missing. Per platform: `collector_<p>_metric_source/2` (which command provides a metric, for the reason of an unknown one) and `collector_<p>_smart_alias/2` (which inventory disk a smartctl device reports on).
+
+| Platform | Telemetry |
+|---|---|
+| Linux | `/proc/loadavg`, `/proc/uptime`, sysfs thermal zones and hwmon, `/proc/net/dev`, `/proc/diskstats`, smartctl |
+| FreeBSD | `sysctl vm.loadavg kern.boottime`, `dev.cpu` and `hw.acpi.thermal` temperatures, `netstat -ibn`, `iostat -x -I`, smartctl |
+| macOS | load and uptime only |

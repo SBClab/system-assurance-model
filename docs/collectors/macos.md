@@ -13,3 +13,7 @@ A minimal implementation of the [collector interface](../architecture/collector-
 Everything else (mainboard, PCI, GPU, kernel extensions, disks, filesystems, ZFS, containers) is an `unknown` fact with the reason `not collected on darwin`, never absent. `utun*` interfaces are `vpn`.
 
 Verified: the compiled binary collects an Apple-silicon (arm64) Mac; `make collect-test` passes. macOS on Intel (amd64) uses the same code but was not run.
+
+## Telemetry (`--telemetry`)
+
+Load averages and uptime only (`sysctl vm.loadavg kern.boottime; date -u +%s`). Temperatures, counters and SMART are not collected: macOS has no read-only command for them that this collector can rely on. Every expected metric that is missing is an `unknown` observation with the reason `not collected on darwin`.

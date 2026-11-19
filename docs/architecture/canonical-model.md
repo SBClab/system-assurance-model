@@ -2,11 +2,11 @@
 
 The canonical model is the central integration contract. Collectors, adapters (IaC, Kubernetes, monitoring) and system repositories normalize their data into it; nothing downstream (validation, Prolog knowledge base, reports) reads source-specific structures.
 
-- Schema: [`schemas/infrastructure.schema.json`](../../schemas/infrastructure.schema.json), JSON Schema draft 2020-12, version **1.0**.
+- Schema: [`schemas/infrastructure.schema.json`](../../schemas/infrastructure.schema.json), JSON Schema draft 2020-12, version **1.1** (1.1 added `observations`, see [telemetry-model.md](telemetry-model.md)).
 - Example: [`examples/minimal-snapshot.json`](../../examples/minimal-snapshot.json). A fuller reference fixture (three hosts, two failure domains, Kubernetes, etcd, PostgreSQL, deliberate degraded, stale and unknown observations) and a failure scenario: [reference-infrastructure.md](../examples/reference-infrastructure.md).
 - Implementation: `src/jsonutil.pl` (helpers over the pl_toolbox JSON parser), `src/jsonschema.pl` (validator), `src/snapshot.pl` (semantic checks), `src/kb_load.pl` (translation into Prolog facts, see [prolog-model.md](prolog-model.md)).
 
-A **snapshot** is one JSON document: `schema_version`, `snapshot_id`, optional `system_id`, `generated_at`, a list of `entities` and a list of `relationships`.
+A **snapshot** is one JSON document: `schema_version`, `snapshot_id`, optional `system_id`, `generated_at`, a list of `entities` and a list of `relationships`, and, from schema 1.1, an optional list of `observations`: time-sensitive hardware telemetry (SMART, temperatures, load, counters) kept apart from the inventory, see [telemetry-model.md](telemetry-model.md).
 
 ## Entities
 
@@ -63,7 +63,7 @@ Entities, relationships and attribute values are all **assertions**: a claim wit
 | `source` | yes | Who or what made the assertion: a collector, adapter or file (`collector:freebsd`, `opentofu`) |
 | `timestamp` | yes | UTC time of the observation, or of the declaration; RFC 3339 with trailing `Z` |
 | `provenance` | yes | How it was obtained: command and version, file and revision, derivation rule |
-| `collection_interval_s` | no | Seconds between collections for periodically observed data; used for freshness (#7) |
+| `collection_interval_s` | no | Seconds between collections for periodically observed data; used for freshness ([hardware-health.md](../policies/hardware-health.md)) |
 | `quality` | no | `high`, `medium` or `low` confidence. Absent means unspecified, never high |
 
 | Status | Meaning |

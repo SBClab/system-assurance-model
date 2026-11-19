@@ -1,0 +1,21 @@
+{
+  "json_format_version": [1, 0],
+  "smartctl": { "version": [7, 4], "argv": ["smartctl", "--json", "-a", "-d", "nvme", "/dev/nvme0"], "exit_status": 0 },
+  "device": { "name": "/dev/nvme0", "info_name": "/dev/nvme0", "type": "nvme", "protocol": "NVMe" },
+  "model_name": "Example NVMe 1T",
+  "serial_number": "SN-NVME-0003",
+  "smart_status": { "passed": true, "nvme": { "value": 0 } },
+  "power_on_time": { "hours": 3100 },
+  "temperature": { "current": 41 },
+  "nvme_smart_health_information_log": {
+    "critical_warning": 0,
+    "temperature": 41,
+    "available_spare": 100,
+    "available_spare_threshold": 10,
+    "percentage_used": 3,
+    "data_units_read": 12345678,
+    "media_errors": 0,
+    "num_err_log_entries": 0,
+    "power_on_hours": 3100
+  }
+}

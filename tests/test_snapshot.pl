@@ -70,7 +70,7 @@ test_snapshot_rejects_relationship_target_type :-
     t_error_at([A, D], [R], '/relationships/0/to').
 
 test_snapshot_rejects_newer_minor_version :-
-    t_snapshot_errors('1.1', [], [], Es), memberchk(error('/schema_version', _), Es).
+    t_snapshot_errors('1.2', [], [], Es), memberchk(error('/schema_version', _), Es).
 
 test_snapshot_schema_errors_come_first :-
     t_snapshot_errors('2.0', [], [], Es), memberchk(error('/schema_version', _), Es).

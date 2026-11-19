@@ -64,10 +64,22 @@ collector_collect(Options, Runner, Snapshot, Errors) :-
     ),
     findall(Name-Line, collector_command(Platform, Name, Line, _), Cmds0),
     findall(N-L, collector_common_command(N, L), Common),
-    append(Common, Cmds0, Cmds),
-    collector_run_all(Platform, Runner, Cmds0, Results, Items, Errors),
+    collector_run_all(Platform, Runner, Cmds0, Results1, Items1, Errors1),
+    (   memberchk(telemetry, Options)
+    ->  collector_telemetry(Platform, Runner, TCmds, Results2, Items2, Errors2)
+    ;   TCmds = [], Results2 = [], Items2 = [], Errors2 = []
+    ),
+    append(Results1, Results2, Results),
+    append(Items1, Items2, Items),
+    append(Errors1, Errors2, Errors),
+    append(Common, Cmds0, Cmds1),
+    append(Cmds1, TCmds, Cmds),
     Ctx = ctx(Platform, HostId, Now, Cmds),
-    collector_snapshot(Ctx, Items, Results, Snapshot),
+    collector_snapshot(Ctx, Items, Results, Snapshot0),
+    (   memberchk(telemetry, Options)
+    ->  collector_add_observations(Ctx, Items, Results, Options, Snapshot0, Snapshot)
+    ;   Snapshot = Snapshot0
+    ),
     sam_schema(Schema),
     snapshot_validate(Schema, Snapshot, Problems),
     (   Problems == [] -> true
@@ -98,16 +110,17 @@ collector_timestamp(Now) :-
 % collector_run_all(+Platform, +Runner, +Cmds, -Results, -Items, -Errors)
 collector_run_all(_, _, [], [], [], []).
 collector_run_all(Platform, Runner, [Name-Line|T], [res(Name, Required, Outcome)|Rs], Items, Errors) :-
-    once(collector_command(Platform, Name, Line, Required)),
+    (   collector_command(Platform, Name, Line, Required0) -> Required = Required0 ; Required = optional ),
     collector_run(Runner, Name, Line, result(Status, Lines)),
     % a failed command provides nothing: its partial output must not read as an observation
-    (   Status =\= 0
+    (   collector_status_ok(Name, Status) -> St = 0 ; St = Status ),
+    (   St =\= 0
     ->  Parsed = [], ParseOk = true
-    ;   catch(collector_call(Platform, parse, [Name, Lines, Parsed]), _, fail)
+    ;   catch(collector_parse(Platform, Name, Lines, Parsed), _, fail)
     ->  ParseOk = true
     ;   Parsed = [], ParseOk = false
     ),
-    collector_outcome(Status, ParseOk, Outcome),
+    collector_outcome(St, ParseOk, Outcome),
     collector_tag(Parsed, Name, Tagged),
     (   Outcome = error(Kind, Detail)
     ->  Errors = [error(Name, Line, Required, Kind, Detail)|ErrT]
@@ -125,3 +138,34 @@ collector_outcome(_, _, ok).
 
 collector_tag([], _, []).
 collector_tag([I|T], Name, [src(Name, I)|R]) :- collector_tag(T, Name, R).
+
+% --- telemetry (issue #7) -----------------------------------------------------------
+
+% smartctl prints its JSON, with the reason in smartctl.messages, also when it exits
+% with a bit set (exit status 1 to 255: command line, device open, health, error logs).
+% Only "not found" (127) and "cannot execute" (126) mean no data.
+collector_status_ok(_, 0) :- !.
+collector_status_ok(Name, S) :- atom_concat(smart_, Dev, Name), Dev \== scan, S > 0, S < 126.
+
+% the parser of a command: smartctl output for smart_<device>, else the platform's
+collector_parse(_, smart_scan, Lines, Items) :- !, collector_smart_scan(Lines, Items).
+collector_parse(_, Name, Lines, Items) :- atom_concat(smart_, Dev, Name), !,
+    collector_smart_parse(Dev, Lines, Items).
+collector_parse(Platform, Name, Lines, Items) :- collector_call(Platform, parse, [Name, Lines, Items]).
+
+% collector_telemetry(+Platform, +Runner, -Cmds, -Results, -Items, -Errors): the platform's
+% telemetry commands, then smartctl on every device that `smartctl --scan` lists.
+collector_telemetry(Platform, Runner, Cmds, Results, Items, Errors) :-
+    findall(N-L, collector_call(Platform, telemetry_command, [N, L]), T0),
+    Cmds1 = [smart_scan-'smartctl --scan --json'|T0],
+    collector_run_all(Platform, Runner, Cmds1, R1, I1, E1),
+    findall(Dev-Type, member(src(smart_scan, smart_device(Dev, Type)), I1), Devs0),
+    collector_dedupe(Devs0, Devs),
+    findall(Name-Line, ( member(Dev-Type, Devs), atom_concat(smart_, Dev, Name),
+                         format_to_atom(Line, 'smartctl --json -a -d ~w /dev/~w', [Type, Dev]) ),
+            Cmds2),
+    collector_run_all(Platform, Runner, Cmds2, R2, I2, E2),
+    append(Cmds1, Cmds2, Cmds),
+    append(R1, R2, Results),
+    append(I1, I2, Items),
+    append(E1, E2, Errors).

@@ -134,3 +134,26 @@ collector_name_hint(Name, [Hint]) :-
     atom_concat(Prefix, Rest, Name),
     ( Rest == '' ; atom_codes(Rest, [C|_]), C >= 48, C =< 57 ), !.
 collector_name_hint(_, []).
+
+% --- load and uptime (FreeBSD, macOS), issue #7 ----------------------------------------
+
+% sysctl vm.loadavg kern.boottime; date -u +%s
+%   vm.loadavg: { 1.49 1.96 2.17 }
+%   kern.boottime: { sec = 1781895996, usec = 896061 } Fri Jun 19 21:06:36 2026
+%   1795043487
+collector_bsd_uptime_load(Lines, Items) :-
+    findall(I, ( member(L, Lines), collector_prefix('vm.loadavg:', L, R),
+                 collector_words(R, ['{', A, B, C, '}']),
+                 collector_number(A, NA), collector_number(B, NB), collector_number(C, NC),
+                 member(I, [obs(host, load_average_1m, NA), obs(host, load_average_5m, NB),
+                            obs(host, load_average_15m, NC)]) ),
+            Load),
+    findall(Up, ( member(L, Lines), collector_prefix('kern.boottime:', L, R),
+                  collector_words(R, ['{', sec, '=', S0|_]),
+                  atom_concat(S1, ',', S0), collector_number(S1, Boot),
+                  member(NowL, Lines), collector_number(NowL, Now), Now > Boot,
+                  U0 is float(Now) - float(Boot), collector_to_int(U0, U),
+                  Up = obs(host, uptime_seconds, U) ),
+            Ups),
+    ( Ups = [Up1|_] -> Items = [Up1|Load] ; Items = Load ),
+    Items \== [].

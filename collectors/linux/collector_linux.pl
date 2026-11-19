@@ -71,6 +71,11 @@ collector_linux_parse(zpool, T, I) :- collector_posix_zpool(T, I).
 collector_linux_parse(docker, T, I) :- collector_posix_containers(docker, T, I).
 collector_linux_parse(podman, T, I) :- collector_posix_containers(podman, T, I).
 collector_linux_parse(nixos_container, T, I) :- collector_posix_nixos_containers(T, I).
+collector_linux_parse(loadavg, T, I) :- collector_linux_loadavg(T, I).
+collector_linux_parse(uptime, T, I) :- collector_linux_uptime(T, I).
+collector_linux_parse(temps, T, I) :- collector_linux_temps(T, I).
+collector_linux_parse(netdev, T, I) :- collector_linux_netdev(T, I).
+collector_linux_parse(diskstats, T, I) :- collector_linux_diskstats(T, I).
 
 % --- OS -------------------------------------------------------------------------
 
@@ -385,3 +390,32 @@ collector_linux_modules([Header|Rows], [host(kernel_modules, Sorted)]) :-
     collector_words(Header, [Module|_]), Module == 'Module',
     findall(N, ( member(R, Rows), collector_words(R, [N|_]) ), Names),
     msort(Names, Sorted).
+
+% --- telemetry (issue #7), only with --telemetry ----------------------------------------
+
+% collector_linux_telemetry_command(?Name, ?Line)
+collector_linux_telemetry_command(loadavg, 'cat /proc/loadavg').
+collector_linux_telemetry_command(uptime, 'cat /proc/uptime').
+collector_linux_telemetry_command(temps, 'grep -H . /sys/class/thermal/thermal_zone*/type /sys/class/thermal/thermal_zone*/temp /sys/class/hwmon/hwmon*/name /sys/class/hwmon/hwmon*/temp*_input || true').
+collector_linux_telemetry_command(netdev, 'cat /proc/net/dev').
+collector_linux_telemetry_command(diskstats, 'cat /proc/diskstats').
+
+
+% metric to the command that provides it (for the reason of an unknown observation)
+collector_linux_metric_source(load_average_1m, loadavg).
+collector_linux_metric_source(load_average_5m, loadavg).
+collector_linux_metric_source(load_average_15m, loadavg).
+collector_linux_metric_source(uptime_seconds, uptime).
+collector_linux_metric_source(cpu_temperature, temps).
+collector_linux_metric_source(board_temperature, temps).
+collector_linux_metric_source(net_rx_bytes, netdev).
+collector_linux_metric_source(net_tx_bytes, netdev).
+
+% collector_linux_smart_alias(+Dev, +Disk): smartctl device Dev reports on inventory disk Disk.
+% An NVMe controller (nvme0) reports on all its namespaces (nvme0n1, nvme0n2).
+collector_linux_smart_alias(Dev, Dev).
+collector_linux_smart_alias(Dev, Disk) :-
+    collector_prefix(nvme, Dev, N), collector_all_digits_atom(N),
+    atom_concat(Dev, n, P), collector_prefix(P, Disk, Ns), collector_all_digits_atom(Ns).
+
+collector_all_digits_atom(A) :- atom_codes(A, [C|Cs]), collector_all_digits([C|Cs]).

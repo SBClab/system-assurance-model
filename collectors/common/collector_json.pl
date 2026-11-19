@@ -20,6 +20,9 @@ collector_write_json(S, Leaf) :-
     float(Leaf), Leaf =:= float_integer_part(Leaf), !,
     format(S, '~0f', [Leaf]).
 collector_write_json(S, Leaf) :-
+    float(Leaf), !,                      % 1.88, not 1.8799999999999999
+    format(S, '~15g', [Leaf]).
+collector_write_json(S, Leaf) :-
     to_json(Leaf, Text),
     write(S, Text).
 

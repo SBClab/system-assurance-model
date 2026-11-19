@@ -1,0 +1,6 @@
+{ "schema_version": "1.1", "snapshot_id": "invalid", "generated_at": "2026-11-17T12:00:00Z",
+  "entities": [
+    { "id": "host:node-01", "type": "host", "status": "declared", "source": "example", "timestamp": "2026-11-17T12:00:00Z", "provenance": "example" },
+    { "id": "disk:node-01.sda", "type": "disk", "status": "declared", "source": "example", "timestamp": "2026-11-17T12:00:00Z", "provenance": "example" } ],
+  "relationships": [],
+  "observations": [ { "host_id": "host:node-01", "source": "collector:linux", "observed_at": "2026-11-17T12:00:00Z", "provenance": "smartctl", "component_id": "disk:node-01.sda", "metric": "smart_passed", "value": 1, "unit": "none", "status": "observed" } ] }

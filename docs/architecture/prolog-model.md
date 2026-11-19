@@ -79,7 +79,7 @@ For the reference fixture, `kb_affected_by_failure('rack:lab-r1', S)` gives `ser
   - `unknown`: recorded as unknown
   - `absent`: no assertion was made
 - `kb_stale/2`, `kb_unknown/2`: list the stale and unknown facts.
-- `kb_healthy(?Id, ?Attr)`: true only for a **current** value that means healthy (`healthy`, provisional until #7). Stale, unknown, absent and degraded are never healthy.
+- `kb_healthy(?Id, ?Attr)`: true only for a **current** value that means healthy (`healthy`; the hardware health states of telemetry are `kb_health/2`, below). Stale, unknown, absent and degraded are never healthy.
 - `kb_monitorable/1`, `kb_missing_monitoring(?Entity)`: entities of a type that can be `monitored_by` a service but have no asserted `monitored_by`. This is a coverage question, not a policy: a system repository decides which of them need monitoring.
 
 ## Query conventions
@@ -91,7 +91,7 @@ For the reference fixture, `kb_affected_by_failure('rack:lab-r1', S)` gives `ser
 ## Unknown and stale information
 
 - **Unknown** facts are stored separately (`kb_attr_unknown/3`) and are never healthy.
-- **Stale** (provisional until #7): a fact is stale when `kb_snapshot_time` minus its timestamp exceeds 2 × `collection_interval_s`. A fact without `collection_interval_s` has no threshold and is never stale. Staleness is not a status: the fact keeps its value and `kb_attribute_state/3` reports `stale(Value)`.
+- **Stale**: a fact is stale when `kb_snapshot_time` minus its timestamp exceeds 2 × `collection_interval_s`. A fact without `collection_interval_s` has no threshold and is never stale. Staleness is not a status: the fact keeps its value and `kb_attribute_state/3` reports `stale(Value)`.
 - Freshness is evaluated at the snapshot's `generated_at`, so a result is reproducible from the snapshot alone.
 - Staleness applies to attributes. Relationships and entities are not aged.
 
@@ -100,3 +100,22 @@ For the reference fixture, `kb_affected_by_failure('rack:lab-r1', S)` gives `ser
 The adapter reads the output of the validation layers described in [canonical-model.md](canonical-model.md) and trusts it: `kb_load_file/2` validates itself, `kb_load_snapshot/1` expects a snapshot that passed `snapshot_validate/3`. The endpoint table `snapshot_endpoints/3` of `src/snapshot.pl` is the single definition of what can be monitored. A new entity or relationship type in the schema is loaded without change but is ignored by the rules until a rule uses it.
 
 The rules are not part of the `sam` binary yet (the Makefile links `src/` only); the command line interface for queries is future work.
+
+## Telemetry and hardware health (`prolog/generic/kb_health.pl`)
+
+`kb_load.pl` also loads the `observations` of a 1.1 snapshot ([telemetry-model.md](telemetry-model.md)):
+
+```
+kb_obs(Host, Comp, Metric, Value, Status, Epoch, Interval)   Epoch is observed_at
+kb_obs_unknown(Host, Comp, Metric, Epoch)                    status unknown, no value
+kb_obs_raw(Host, Comp, Metric)                               an object (raw source data): only its existence
+```
+
+- `kb_obs_state(?Comp, ?Metric, -State)`: the newest observation decides. `current(Value)`, `stale(Value, AgeSeconds)`, `unknown`, `absent`.
+- `kb_stale_observation(?Comp, ?Metric)`; `kb_max_age(+Metric, +Interval, -Seconds)`: the freshness threshold (2 × interval, or the default of the metric class).
+- `kb_severity(+Metric, +Value, -ok|degraded|critical)`: the limits; fails for a metric without a limit (load, counters).
+- `kb_health(?Comp, -State)`: `healthy`, `degraded`, `critical`, `stale` or `unknown`, for disks, cpus and hosts.
+- `kb_health_reason(?Comp, ?Metric, ?Severity)`: the current observations that are not ok.
+- `kb_degraded_storage(?Disk, -State)`: disks that are `degraded` or `critical`.
+
+Rules, thresholds and their limits: [hardware-health.md](../policies/hardware-health.md). The evaluation time is `kb_snapshot_time/1`, as for facts. The loader and the rules need Unix seconds above 2^28, so they require a 64-bit GNU Prolog (see [linux.md](../collectors/linux.md)).

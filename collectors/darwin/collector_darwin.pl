@@ -24,6 +24,7 @@ collector_darwin_parse(sw_vers, T, I) :- collector_darwin_sw_vers(T, I).
 collector_darwin_parse(sysctl, T, I) :- collector_darwin_sysctl(T, I).
 collector_darwin_parse(nics, T, I) :- collector_bsd_ifconfig(T, I).
 collector_darwin_parse(ports, T, I) :- collector_darwin_ports(T, I).
+collector_darwin_parse(uptime_load, T, I) :- collector_bsd_uptime_load(T, I).
 
 % sw_vers: "ProductName:  macOS", "ProductVersion:  26.1", "BuildVersion:  25B78"
 collector_darwin_sw_vers(Lines, Items) :-
@@ -58,3 +59,13 @@ collector_darwin_port_lines([L|T], Port, Items) :-
     ->  Items = [nic(Dev, [wireless=true])|Rest], collector_darwin_port_lines(T, none, Rest)
     ;   collector_darwin_port_lines(T, Port, Items)
     ).
+
+% telemetry (issue #7): load and uptime only; see docs/collectors/macos.md
+collector_darwin_telemetry_command(uptime_load, 'sysctl vm.loadavg kern.boottime; date -u +%s').
+
+collector_darwin_metric_source(load_average_1m, uptime_load).
+collector_darwin_metric_source(load_average_5m, uptime_load).
+collector_darwin_metric_source(load_average_15m, uptime_load).
+collector_darwin_metric_source(uptime_seconds, uptime_load).
+
+collector_darwin_smart_alias(Dev, Dev).
