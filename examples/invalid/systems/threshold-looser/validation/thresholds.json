@@ -1,0 +1,8 @@
+{
+  "thresholds": {
+    "temperature": { "degraded": 60 },
+    "nvme_available_spare": { "critical": 5 },
+    "cpu_temperature": { "degraded": 90, "critical": 80 },
+    "load_average": { "degraded": 4 }
+  }
+}

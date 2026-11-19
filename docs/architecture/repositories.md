@@ -64,10 +64,10 @@ Schema: [`schemas/system.schema.json`](../../schemas/system.schema.json), embedd
 | `engine.name` | yes | `"system-assurance-model"` |
 | `engine.version` | yes | `MAJOR.MINOR` of the engine the system needs (see [Versions](#versions)) |
 | `model.infrastructure` | yes | The canonical snapshot of the system ([canonical-model.md](canonical-model.md)); validated like `sam validate model` |
-| `prolog.entrypoint` | no | The system's Prolog entry point. Must exist; linking it with the generic rules is #20 |
-| `tla.specification`, `tla.configuration` | no, both or neither | The system's TLA+ composition and TLC configuration. Must exist; checking them is #20 |
+| `prolog.entrypoint` | no | The system's Prolog entry point. Must exist and pass the source check; `make system` links it with the engine ([prolog-model.md](prolog-model.md#system-prolog)) |
+| `tla.specification`, `tla.configuration` | no, both or neither | The system's TLA+ composition and TLC configuration. Must exist; model checking them follows in the TLA+ part of #20 |
 | `validation.profile` | no | The selected profile; must be a key of `profiles` in the `validation.profiles` file |
-| `validation.profiles`, `validation.thresholds` | no | JSON files; their content is defined with profile execution (#20) |
+| `validation.profiles`, `validation.thresholds` | no | [Profiles and thresholds](#validation-profiles-and-thresholds); valid against `schemas/profiles.schema.json` and `schemas/thresholds.schema.json` |
 | `observations.repository` | no | The `sam-<system>-observations` repository; `https://` only |
 | `observations.allowed_signers` | no | The observer signing keys (#8); must exist |
 
@@ -83,7 +83,48 @@ engine/build/sam validate system .                    # ad hoc: no revisions, no
 
 `make validate-system` (in the engine) builds `sam` from `engine/`, refuses a system tree with uncommitted changes (which includes `engine/` not at the pinned commit), and calls `sam validate system` with `--system-revision` (the system's `HEAD`) and `--engine-pin` (the commit `HEAD` records for `engine/`). git runs in the Makefile only: `sam` itself runs no programs. Output and exit codes: [cli.md](../cli.md#validate-system).
 
-Order: the manifest structure first, then, if the structure is valid, the engine version, the engine pin, the paths, the infrastructure model and the profile. Validation must pass before any system-specific reasoning or formal verification starts.
+Order: the manifest structure first, then, if the structure is valid, the engine version, the engine pin, the paths, the infrastructure model, the profiles and thresholds, and the system's Prolog source. Validation must pass before any system-specific reasoning or formal verification starts.
+
+## The system's own binary
+
+```sh
+make -C engine system SYSTEM=..                       # builds engine/build/sam-<system_id>
+engine/build/sam-<system_id> report .                 # the selected profile's checks
+engine/build/sam-<system_id> query . affected_by_failure host:node-01
+```
+
+`make system` validates the system (`sam validate system`, without revisions), then links the engine with the system's `prolog.entrypoint` ([prolog-model.md](prolog-model.md#system-prolog)). The binary refuses a directory of another system. Commands: [cli.md](../cli.md#report).
+
+## Validation profiles and thresholds
+
+`validation/profiles.json` names profiles; the manifest's `validation.profile` selects one.
+
+```json
+{
+  "profiles": {
+    "standard": { "description": "...", "checks": ["monitoring", "hardware_health"], "max_snapshot_age_s": 900 }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `checks` | The checks `sam-<system> report` runs, in report order. Omitted: all of them. Without a selected profile, all of them too |
+| `max_snapshot_age_s` | The oldest observed snapshot the engine accepts (`MaxAge` of [observer-protocol.md](../formal/observer-protocol.md)); used by the observations side (#18) |
+
+| Check | Finding |
+|---|---|
+| `monitoring` | An entity that must be monitored (hook `sys_requires_monitoring/1`, default every monitorable entity) has no `monitored_by` |
+| `hardware_health` | A current observation that is degraded or critical ([hardware-health.md](../policies/hardware-health.md)) |
+| `stale` | A stale attribute or observation |
+| `unknown` | An attribute or observation recorded as unknown |
+| `policy` | Always run: a hook answer that conflicts or is not a policy |
+
+`validation/thresholds.json` sets per-metric limits in place of the engine's. A limit may only be **stricter**: lower for a high limit, higher for a low limit (`nvme_available_spare`). Degraded must not lie beyond critical. A metric without an engine limit is an error. Values not given keep the engine's.
+
+```json
+{ "thresholds": { "temperature": { "degraded": 50, "critical": 60 }, "nvme_available_spare": { "degraded": 30 } } }
+```
 
 ## Versions
 
@@ -129,7 +170,7 @@ git clone --recursive <system-repo>       # a plain clone leaves engine/ empty
 
 ## Rules
 
-- The engine reads system repositories and never embeds them; system data never modifies engine rules. A system's Prolog is linked into a binary of its own, never consulted at run time; overrides and extensions go through explicit mechanisms (#20).
+- The engine reads system repositories and never embeds them; system data never modifies engine rules. A system's Prolog is linked into a binary of its own (`make system`), never consulted at run time; it extends the generic rules only through the declared hooks ([prolog-model.md](prolog-model.md#extension-points)), and the linker refuses any redefinition of an engine predicate.
 - Every validation result records the engine revision, system repository revision and schema versions; the TLA+ checker version follows with #20.
 - The TLA+ tools (TLC) are owned by the engine: `ext/tla2tools.jar`, reached from a system repository as `engine/ext/tla2tools.jar`. System repositories do not vendor their own copy; the pinned engine fixes the checker version, and the jar's SHA-256 is recorded in `docs/development.md`.
 - Credentials, private keys and secrets are never committed to either repository.

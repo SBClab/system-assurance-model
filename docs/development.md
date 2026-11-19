@@ -7,10 +7,10 @@ This repository is the **generic assurance engine**. System-specific data lives 
 | Path | Responsibility |
 |---|---|
 | `docs/` | Architecture, collector, security and policy documentation |
-| `schemas/` | JSON Schemas for the canonical model and the system manifest (the integration contracts) |
+| `schemas/` | JSON Schemas for the canonical model, the system manifest and a system's validation profiles and thresholds (the integration contracts) |
 | `examples/` | Small reference fixtures shared by all tests (synthetic, never production data); `examples/invalid/` holds one deliberately broken snapshot per defect |
-| `src/` | GNU Prolog: metric registry (`telemetry.pl`), JSON helpers, JSON Schema subset validator, snapshot validation, snapshot-to-Prolog adapter (`kb_load.pl`), CLI (`sam`) |
-| `prolog/generic/` | Generic reasoning rules of the knowledge base (`kb_*.pl`; hardware health in `kb_health.pl`), independent of any system; see [architecture/prolog-model.md](architecture/prolog-model.md) |
+| `src/` | GNU Prolog: metric registry (`telemetry.pl`), JSON helpers, JSON Schema subset validator, snapshot validation, snapshot-to-Prolog adapter (`kb_load.pl`), system validation (`system.pl`, `system_prolog.pl`), CLI (`sam.pl`, `sam_report.pl`) |
+| `prolog/generic/` | Generic reasoning rules of the knowledge base (`kb_*.pl`; hardware health in `kb_health.pl`, extension points in `kb_hooks.pl`, profile checks and queries in `kb_checks.pl`), independent of any system; see [architecture/prolog-model.md](architecture/prolog-model.md) |
 | `prolog/libraries/` | Reusable Prolog libraries |
 | `tla/modules/` | Reusable TLA+ modules; system compositions live in system repos |
 | `ext/` | Vendored external tools: `tla2tools.jar` (TLA+ tools, includes the TLC model checker) |
@@ -49,12 +49,14 @@ The `Makefile` wraps the commands below (plain make, works with GNU and BSD make
 | `make check` | lint and run all tests |
 | `make sam` | build `build/sam` (see [cli.md](cli.md)) |
 | `make sam-test` | build `sam` and test the binary on the fixtures: exit codes 0, 1 and 2, and JSON output. `make check` tests the Prolog code, this tests the compiled executable |
+| `make system SYSTEM=<dir>` | build `build/sam-<system_id>`: the engine linked with the system's Prolog; see [architecture/repositories.md](architecture/repositories.md#the-systems-own-binary) |
+| `make system-test` | build the binaries of `examples/systems/gamma` and `delta` and test them: same model, different policies, different answers; a system that redefines an engine predicate is refused by validation and by the linker |
 | `make collect` | build `build/sam-collect`, the hardware inventory collector (see below) |
 | `make collect-test` | build `sam` and `sam-collect` and test the collector binary: replay of every fixture, collecting this machine for real, and capture-then-replay giving the identical snapshot |
 | `make embed` | regenerate `src/sam_schema_data.pl` after a schema change |
 | `make build-data` | write `build/sam_build_data.pl` (not committed): the engine commit and whether the tree has changes, linked into `sam` and `sam-collect` and loaded by `check`; those targets run it themselves. Outside a git checkout the commit is unknown |
 | `make validate-system SYSTEM=<dir> [FORMAT=json]` | validate a system repository with its revisions and engine pin; see [architecture/repositories.md](architecture/repositories.md#validating-a-system-repository) |
-| `make docker-check`, `docker-sam`, `docker-sam-test`, `docker-collect`, `docker-collect-test`, `docker-embed` | the same inside the `prolog-utilities` image (needs Docker). The Linux binaries get the suffix `-docker` (`build/sam-docker`, `build/check-docker`) so they coexist with the native ones; run `build/sam-docker` inside the image: `docker run --rm -v "$PWD:/w" -w /w --entrypoint build/sam-docker ghcr.io/codiepp/prolog-utilities:latest validate model FILE` |
+| `make docker-check`, `docker-sam`, `docker-sam-test`, `docker-system-test`, `docker-collect`, `docker-collect-test`, `docker-embed` | the same inside the `prolog-utilities` image (needs Docker). The Linux binaries get the suffix `-docker` (`build/sam-docker`, `build/check-docker`) so they coexist with the native ones; run `build/sam-docker` inside the image: `docker run --rm -v "$PWD:/w" -w /w --entrypoint build/sam-docker ghcr.io/codiepp/prolog-utilities:latest validate model FILE` |
 | `make clean` | remove `build/` |
 
 `PLLIB` defaults to the image's `/home/user/lib/gprolog`; set it for a local install, for example `make PLLIB=$HOME/lib/gprolog check`. `IMAGE` selects another container image.
@@ -74,12 +76,12 @@ make build-data && gplc -o build/check scripts/check.pl \
 `make sam`, or without make:
 
 ```sh
-make build-data && gplc -o build/sam scripts/sam_main.pl src/*.pl build/sam_build_data.pl \
+make build-data && gplc -o build/sam scripts/sam_main.pl src/*.pl prolog/generic/*.pl build/sam_build_data.pl \
   $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a
 build/sam validate model examples/reference-infrastructure.json
 ```
 
-See [cli.md](cli.md). The binary carries the schemas it was built with: `src/sam_schema_data.pl` is generated from `schemas/infrastructure.schema.json` and `schemas/system.schema.json` and committed. After every schema change regenerate it with `make embed` (`test_cli_embedded_schema_is_current` and `test_system_embedded_manifest_schema_is_current` fail otherwise); without make:
+See [cli.md](cli.md). The binary carries the schemas it was built with: `src/sam_schema_data.pl` is generated from the schemas in `schemas/` (the `embedded/2` table of `scripts/embed_schema.pl`) and committed. After every schema change regenerate it with `make embed` (the `test_*_embedded_*` tests fail otherwise); without make:
 
 ```sh
 gplc -o build/embed_schema scripts/embed_schema.pl && build/embed_schema > src/sam_schema_data.pl
@@ -100,7 +102,7 @@ docker run --rm -v "$PWD:/w" -w /w -e PLLIB=/home/user/lib/gprolog \
 `make collect` builds `build/sam-collect`, the hardware inventory collector ([architecture/collector-interface.md](architecture/collector-interface.md)); without make:
 
 ```sh
-make build-data && gplc -o build/sam-collect scripts/collect_main.pl src/*.pl build/sam_build_data.pl collectors/*/*.pl \
+make build-data && gplc -o build/sam-collect scripts/collect_main.pl src/*.pl prolog/generic/*.pl build/sam_build_data.pl collectors/*/*.pl \
   $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a
 build/sam-collect > snapshot.json && build/sam validate model snapshot.json
 ```
@@ -118,6 +120,7 @@ Add `tests/test_<topic>.pl`. Every zero-arity predicate named `test_*` is a test
 ## Conventions
 
 - GNU Prolog has no module system: prefix predicates with their component (`sam_`, `snapshot_`, `kb_`, `collector_`) and keep one concern per file.
+- System repositories name every predicate `sys_*`; nothing in the engine starts with `sys_`. A hook is a `sys_*` predicate the generic rules ask through `kb_hook/2` (prolog/generic/kb_hooks.pl); a new hook needs a `kb_hook/2` entry, a documented default and a test with the hook defined and undefined. See [architecture/prolog-model.md](architecture/prolog-model.md#extension-points).
 - `snake_case` atoms and predicates; `Capitalised` variables; 4-space indentation.
 - Comment each exported-style predicate with `% name(+In, -Out): description`.
 - GNU Prolog lacks `foldl/4` and `format(atom(_), ...)`; use plain recursion and `format_to_atom/3`.

@@ -4,6 +4,7 @@
 %   sam validate model FILE [--format text|json]    structure and semantics
 %   sam validate system DIR [--system-revision SHA] [--engine-pin SHA] [--format text|json]
 %                                                   a system repository (src/system.pl)
+%   sam system-info DIR, sam-<system> report|query  src/sam_report.pl (issue #20)
 %
 % Exit codes: 0 valid, 1 invalid snapshot (also unparsable JSON), 2 usage or
 % I/O error. The command validates data only: it never writes files, connects
@@ -35,9 +36,12 @@ sam_exec(['--version'], 0, Out, '') :- !,
     sam_version(V),
     format_to_atom(Out, 'sam ~w~n', [V]).
 sam_exec([validate|Rest], Code, Out, Err) :- !, sam_exec_validate(Rest, Code, Out, Err).
+sam_exec(['system-info'|Rest], Code, Out, Err) :- !, sam_exec_system_info(Rest, Code, Out, Err).
+sam_exec([report|Rest], Code, Out, Err) :- !, sam_exec_report(Rest, Code, Out, Err).
+sam_exec([query|Rest], Code, Out, Err) :- !, sam_exec_query(Rest, Code, Out, Err).
 sam_exec(_, 2, '', Usage) :- sam_usage(Usage).
 
-sam_usage('usage: sam validate schema FILE [--format text|json]\n       sam validate model FILE [--format text|json]\n       sam validate system DIR [--system-revision SHA] [--engine-pin SHA] [--format text|json]\n       sam --version | --help\n').
+sam_usage('usage: sam validate schema FILE [--format text|json]\n       sam validate model FILE [--format text|json]\n       sam validate system DIR [--system-revision SHA] [--engine-pin SHA] [--format text|json]\n       sam system-info DIR\n       sam-<system> report DIR [--format text|json]\n       sam-<system> query DIR NAME [ID] [--format text|json]\n       sam --version | --help\n').
 
 sam_exec_validate([system|Rest], Code, Out, Err) :-
     sam_system_options(Rest, opt(none, none, none, text), opt(Dir, Rev, Pin, Format)),

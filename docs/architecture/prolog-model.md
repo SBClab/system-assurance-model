@@ -99,7 +99,42 @@ For the reference fixture, `kb_affected_by_failure('rack:lab-r1', S)` gives `ser
 
 The adapter reads the output of the validation layers described in [canonical-model.md](canonical-model.md) and trusts it: `kb_load_file/2` validates itself, `kb_load_snapshot/1` expects a snapshot that passed `snapshot_validate/3`. The endpoint table `snapshot_endpoints/3` of `src/snapshot.pl` is the single definition of what can be monitored. A new entity or relationship type in the schema is loaded without change but is ignored by the rules until a rule uses it.
 
-The rules are not part of the `sam` binary yet (the Makefile links `src/` only); the command line interface for queries is future work.
+Every binary links the rules (`src/` and `prolog/generic/`). The checks and queries over a system run in the system's own binary ([below](#system-prolog), [cli.md](../cli.md#report)).
+
+## System Prolog
+
+A system repository may add Prolog: facts and policies of its own, under `prolog/` with the entry point `prolog.entrypoint` of its manifest ([repositories.md](repositories.md)). It is **linked statically**: `make system SYSTEM=<dir>` links the engine and the entry point, with the files it includes, into `build/sam-<system_id>`. sam never consults code at run time.
+
+System code must not be able to change an engine rule silently. Two layers enforce this:
+
+1. **The linker.** GNU Prolog's linker refuses a predicate defined in two files (`duplicate symbol 'predicate(kb_host/1)'`, or `multiple definition` on Linux). This includes the engine's dynamic fact predicates: a system file that adds a `kb_entity/2` fact does not link. No system clause can extend or replace an engine predicate.
+2. **The source check** (`src/system_prolog.pl`, part of `sam validate system`, so `make system` runs it before linking). The files are read with `read_term/3` and must contain only:
+   - clauses of predicates named `sys_*`; a clause of a [hook](#extension-points) must have the hook's arity
+   - the directives `:- include(File)` (a relative `.pl` path below the including file; each file once) and `:- discontiguous(...)` of `sys_*` predicates. No `initialization/1`, `dynamic/1`, `op/3`, ...
+   - no builtin that changes the database, flags or files, or runs a program (`assertz`, `retract`, `abolish`, `g_assign`, `set_prolog_flag`, `open`, `shell`, `spawn`, ...), whether called or passed to a meta-call
+
+   Each error names the file and the line the clause ends on.
+
+   **Limit:** a goal built at run time (`=..` or `atom_concat/3`, then `call/1`) evades the scan. System repositories are access-controlled and reviewed (repositories.md); add a run-time guard if that changes.
+
+**What a system may define:** static `sys_*` facts and rules. They may read the KB (`kb_entity/2`, `kb_rel/3`, ...), but they never assert into it. The snapshot facts come from the model only, through `kb_load.pl`. Thresholds and profiles are data (`validation/*.json`), not code.
+
+## Extension points
+
+The generic rules ask a system through declared hooks (`kb_hook/2` in `prolog/generic/kb_hooks.pl`). They never call a hook directly: a binary without that system would not link. `kb_policy/3` and `kb_hook_holds/2` call the hook only if it is defined; otherwise the default applies.
+
+| Hook | Asked by | Default |
+|---|---|---|
+| `sys_quorum_policy(+Cluster, -Policy)`, Policy `majority`, `all` or `any` | `kb_quorum_lost/2`, and so the failure impact | `majority`: at least half of the members lost loses the cluster. With `all`, one lost member loses it; with `any`, the cluster survives while one member is left |
+| `sys_requires_monitoring(?Entity)` | `kb_required_monitoring_missing/1` (check `monitoring`) | every monitorable entity (`kb_monitorable/1`) |
+
+Precedence and conflicts:
+- The generic rule decides, with the hook's answer as its input. A hook answers only for the keys it covers (one cluster, some entities); every other key gets the default.
+- A hook defined in two files does not link.
+- Two different answers for the same key (`sys_quorum_policy('cluster:etcd', all)` and `..., any)`) are a **conflict**: `kb_policy/3` throws `policy_conflict`. The engine never picks one. An answer that is not a policy throws `domain_error`. `sam-<system> report` reports either as a finding of check `policy`, and `query` exits 1.
+- A hook clause with the wrong arity is a validation error. Without this, it would never be called, which is silent.
+
+A system names its own helpers `sys_*` too (for example `sys_monitored_type/1` in `examples/systems/gamma`). `examples/systems/gamma` and `examples/systems/delta` share one model and give different answers: gamma's etcd cluster needs all members, and gamma requires monitoring of hosts and clusters only.
 
 ## Telemetry and hardware health (`prolog/generic/kb_health.pl`)
 
@@ -113,7 +148,7 @@ kb_obs_raw(Host, Comp, Metric)                               an object (raw sour
 
 - `kb_obs_state(?Comp, ?Metric, -State)`: the newest observation decides. `current(Value)`, `stale(Value, AgeSeconds)`, `unknown`, `absent`.
 - `kb_stale_observation(?Comp, ?Metric)`; `kb_max_age(+Metric, +Interval, -Seconds)`: the freshness threshold (2 × interval, or the default of the metric class).
-- `kb_severity(+Metric, +Value, -ok|degraded|critical)`: the limits; fails for a metric without a limit (load, counters).
+- `kb_severity(+Metric, +Value, -ok|degraded|critical)`: the limits, or the system's stricter thresholds (`kb_threshold/3`, loaded from `validation/thresholds.json` by `sam-<system>`); fails for a metric without a limit (load, counters). `kb_threshold_errors/4` is the rule that a threshold may only be stricter.
 - `kb_health(?Comp, -State)`: `healthy`, `degraded`, `critical`, `stale` or `unknown`, for disks, cpus and hosts.
 - `kb_health_reason(?Comp, ?Metric, ?Severity)`: the current observations that are not ok.
 - `kb_degraded_storage(?Disk, -State)`: disks that are `degraded` or `critical`.

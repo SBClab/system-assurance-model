@@ -40,11 +40,13 @@ Age is the evaluation time (`generated_at`) minus `observed_at`. The newest obse
 
 Load averages, uptime and the I/O and network counters have no limit: a load of 8 is normal on 64 cores and a problem on 2, and a counter needs a rate. They are collected for rules and reports that know the machine.
 
+A system repository can set **stricter** limits in `validation/thresholds.json` ([repositories.md](../architecture/repositories.md#validation-profiles-and-thresholds)): lower values for the high limits, higher values for `nvme_available_spare`. `sam validate system` rejects a looser limit and a metric without an engine limit.
+
 ## Hardware-specific limits of these thresholds
 
 The thresholds are generic defaults. They are wrong for some hardware, and no rule can know which:
 
-- **Temperatures** differ by model. A hard disk is specified to about 60 °C, a data-centre SSD to 70 to 85 °C, a consumer NVMe drive throttles near 70 to 80 °C and idles at 30 to 45 °C. A laptop CPU runs at 90 °C under load by design; a server CPU does not. The sensors differ too: `x86_pkg_temp`, `coretemp` and `k10temp` report the package or core temperature, a board sensor (`acpitz`) is whatever the firmware chooses. On ARM boards the thermal zone is the SoC. Use the example thresholds as a starting point and replace them per model when a system repository (#9) records the model.
+- **Temperatures** differ by model. A hard disk is specified to about 60 °C, a data-centre SSD to 70 to 85 °C, a consumer NVMe drive throttles near 70 to 80 °C and idles at 30 to 45 °C. A laptop CPU runs at 90 °C under load by design; a server CPU does not. The sensors differ too: `x86_pkg_temp`, `coretemp` and `k10temp` report the package or core temperature, a board sensor (`acpitz`) is whatever the firmware chooses. On ARM boards the thermal zone is the SoC. Use the example thresholds as a starting point; a system repository can make them stricter for its hardware (`validation/thresholds.json`). Looser limits for a known hot model need a per-model rule, which does not exist yet.
 - **The sensor maximum** is reported for the whole host; a socket-specific limit cannot be applied.
 - **Reallocated sectors**: SMART attribute 5 is a vendor attribute. Most drives count remapped sectors in the raw value; some vendors pack other data in it, and SSDs report remapped blocks. "Any" is a conservative reading; a drive that has remapped 1 sector years ago and been stable is `degraded` forever. A rule that looks at growth needs two observations.
 - **Pending and uncorrectable sectors** (197, 198) are the strongest generic predictors of failure and also the least standardized across vendors.

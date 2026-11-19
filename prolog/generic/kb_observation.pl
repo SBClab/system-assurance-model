@@ -59,3 +59,16 @@ kb_monitorable(Entity) :-
 kb_missing_monitoring(Entity) :-
     kb_monitorable(Entity),
     \+ kb_rel(monitored_by, Entity, _).
+
+% kb_requires_monitoring(+Entity): the system's sys_requires_monitoring/1 holds for
+% Entity; without that hook, every monitorable entity must be monitored.
+kb_requires_monitoring(Entity) :-
+    (   kb_hook_defined(sys_requires_monitoring)
+    ->  kb_hook_holds(sys_requires_monitoring, [Entity])
+    ;   true
+    ).
+
+% kb_required_monitoring_missing(?Entity): must be monitored, but is not.
+kb_required_monitoring_missing(Entity) :-
+    kb_missing_monitoring(Entity),
+    kb_requires_monitoring(Entity).

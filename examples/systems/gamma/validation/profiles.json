@@ -1,0 +1,5 @@
+{
+  "profiles": {
+    "core": { "description": "Monitoring coverage only.", "checks": ["monitoring"] }
+  }
+}

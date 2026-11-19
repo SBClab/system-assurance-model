@@ -21,7 +21,8 @@ t_sys_meta(Meta, Key, V) :- Meta = json(Ps), memberchk(Key=V, Ps).
 % --- valid systems ------------------------------------------------------------
 
 test_system_valid_examples :-
-    forall(member(D, ['examples/systems/alpha', 'examples/systems/beta', 'examples/systems/beta/']),
+    forall(member(D, ['examples/systems/alpha', 'examples/systems/beta', 'examples/systems/beta/',
+                      'examples/systems/gamma', 'examples/systems/delta']),
            t_sys(D, [], _)).
 
 % One engine, two systems: each result names its own system and model.
@@ -139,3 +140,10 @@ test_system_embedded_manifest_schema_is_current :-
     t_cli_codes('schemas/system.schema.json', Cs),
     atom_codes(Text, Cs),
     sam_manifest_schema_text(Text).
+
+% ... and the current profile and threshold schemas (issue #20).
+test_system_embedded_profile_schemas_are_current :-
+    t_cli_codes('schemas/profiles.schema.json', P),
+    atom_codes(PT, P), sam_profiles_schema_text(PT),
+    t_cli_codes('schemas/thresholds.schema.json', T),
+    atom_codes(TT, T), sam_thresholds_schema_text(TT).

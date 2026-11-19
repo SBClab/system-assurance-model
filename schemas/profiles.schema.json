@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://code.sbclab.net/SBC/system-assurance-model/schemas/profiles.schema.json",
+  "title": "Validation profiles of a system repository (validation/profiles.json)",
+  "description": "Named profiles; system.json selects one with validation.profile (issue #20, docs/architecture/repositories.md#validation-profiles-and-thresholds).",
+  "type": "object",
+  "required": ["profiles"],
+  "additionalProperties": false,
+  "properties": {
+    "profiles": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/profile" }
+    }
+  },
+  "$defs": {
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": { "type": "string" },
+        "checks": {
+          "description": "The checks sam-<system> report runs; all of them when omitted.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "enum": ["monitoring", "hardware_health", "stale", "unknown"] }
+        },
+        "max_snapshot_age_s": {
+          "description": "Maximum age of an observed snapshot accepted by the engine (MaxAge of docs/formal/observer-protocol.md, used by #18).",
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

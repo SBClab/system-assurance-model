@@ -1,0 +1,6 @@
+{
+  "thresholds": {
+    "temperature": { "degraded": 50, "critical": 60 },
+    "nvme_available_spare": { "degraded": 30 }
+  }
+}

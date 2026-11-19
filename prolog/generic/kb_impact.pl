@@ -61,10 +61,12 @@ kb_impacted_by(N, Set) :-
 kb_impacted_by(N, Set) :-
     kb_quorum_lost(N, Set).
 
-% kb_quorum_lost(+Cluster, +Failed): at least half of the members of Cluster are
-% in Failed, so no majority is left. Assumes every cluster needs a majority
-% (etcd, a Kubernetes control plane); a cluster with other semantics needs a
-% policy attribute, which the schema (1.0) does not have.
+% kb_quorum_lost(+Cluster, +Failed): Cluster has lost its quorum when the members in
+% Failed are too many for its policy (kb_quorum_policy/2):
+%   majority  at least half are lost, so no majority is left (etcd, a Kubernetes
+%             control plane); the default
+%   all       every member is needed: one lost member is enough
+%   any       one member is enough: lost only when all members are
 kb_quorum_lost(Cluster, Failed) :-
     kb_entity(Cluster, cluster),
     findall(M, kb_rel(member_of, M, Cluster), Members),
@@ -72,4 +74,18 @@ kb_quorum_lost(Cluster, Failed) :-
     Total > 0,
     findall(M, ( member(M, Members), memberchk(M, Failed) ), Lost),
     length(Lost, NLost),
-    2 * NLost >= Total.
+    kb_quorum_policy(Cluster, Policy),
+    kb_quorum_lost_by(Policy, NLost, Total).
+
+kb_quorum_lost_by(majority, Lost, Total) :- 2 * Lost >= Total.
+kb_quorum_lost_by(all, Lost, _) :- Lost >= 1.
+kb_quorum_lost_by(any, Lost, Total) :- Lost >= Total.
+
+% kb_quorum_policy(+Cluster, -Policy): the system's sys_quorum_policy/2, else majority.
+% Throws domain_error(quorum_policy, P) for an answer that is not a policy.
+kb_quorum_policy(Cluster, Policy) :-
+    kb_policy(sys_quorum_policy, [Cluster], P),
+    (   P == none -> Policy = majority
+    ;   memberchk(P, [majority, all, any]) -> Policy = P
+    ;   throw(error(domain_error(quorum_policy, P), kb_quorum_policy/2))
+    ).

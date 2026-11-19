@@ -10,15 +10,23 @@ The schemas are embedded in the binary: a `sam` binary validates against the sch
 sam validate schema FILE [--format text|json]
 sam validate model FILE [--format text|json]
 sam validate system DIR [--system-revision SHA] [--engine-pin SHA] [--format text|json]
+sam system-info DIR
+sam-<system> report DIR [--format text|json]
+sam-<system> query DIR NAME [ID] [--format text|json]
 sam --version
 sam --help
 ```
+
+`report` and `query` run in a system's own binary `build/sam-<system_id>` only (`make system`, [repositories.md](architecture/repositories.md#the-systems-own-binary)): they need the system's Prolog. Plain `sam` answers them with exit code 2.
 
 | Command | Checks |
 |---|---|
 | `validate schema` | Structure only: JSON Schema (required fields, types, enums, id and timestamp formats, unknown properties, unknown-versus-known facts) |
 | `validate model` | Structure, then, if the structure is valid, semantics: unique ids, id prefix equals type, relationship endpoints exist and have allowed types, schema version compatibility |
-| `validate system` | A system repository: the manifest `DIR/system.json`, then engine version and pin, referenced paths, the infrastructure model (as `validate model`) and the validation profile. See [below](#validate-system) |
+| `validate system` | A system repository: the manifest `DIR/system.json`, then engine version and pin, referenced paths, the infrastructure model (as `validate model`), the profiles and thresholds, and the system's Prolog source. See [below](#validate-system) |
+| `system-info` | The paths `make system` needs, for a valid system. See [below](#system-info) |
+| `report` | The checks of the system's selected profile over its model. See [below](#report) |
+| `query` | One named question over the system's model. See [below](#query) |
 
 `--format` defaults to `text`. FILE and DIR are read, never written.
 
@@ -122,7 +130,60 @@ With `--format json`, one line:
 | `metadata` | object | `system_id`, `system_revision`, `engine_version`, `engine_commit`, `engine_dirty` (boolean), `engine_pin`, `manifest_schema_version`, `model_schema_version`, `profile`. Strings or `null` where unknown (a manifest that is not structurally valid gives `null` for its fields) |
 | `errors` | array | Objects with `file`, `path` and `message` (strings), in report order |
 
-`examples/systems/` holds two valid systems, `examples/invalid/systems/` one broken system per defect (engine version, path outside the repository, missing model, invalid model, model of another system, undefined profile, unknown manifest field, malformed manifest, no manifest).
+`examples/systems/` holds four valid systems, `examples/invalid/systems/` one broken system per defect:
+- engine version, path outside the repository, missing model, invalid model, model of another system
+- undefined profile, unknown check, looser threshold
+- unknown manifest field, malformed manifest, no manifest
+- Prolog that redefines an engine predicate, asserts, includes outside its directory or in a cycle, or defines a hook with the wrong arity
+
+## system-info
+
+```sh
+sam system-info DIR
+```
+
+For a valid system, four lines `key=value`: `system_id`, `prolog` (the entry point), `tla_specification`, `tla_configuration`, each empty when the manifest has none. This is what `make system` reads, so that make parses no JSON. Exit codes:
+- 1: an invalid system, with the validation report on standard error
+- 2: as for `validate system`
+
+## report
+
+```sh
+sam-<system> report DIR [--format text|json]
+```
+
+Validates the system in DIR first; an invalid system prints its validation report and exits 1. DIR must be the system the binary was built for (exit 2 otherwise). Then the model and the thresholds are loaded, and the checks of the selected profile run ([repositories.md](architecture/repositories.md#validation-profiles-and-thresholds)). Exit 0 without findings, 1 with findings.
+
+```text
+examples/systems/delta: 12 finding(s), profile full [monitoring,hardware_health,stale,unknown]
+  monitoring service:etcd-1: must be monitored, but has no monitored_by relationship
+  unknown disk:node-01.disk1: attribute smart_health is unknown
+  system delta at unknown, engine 0.1.0 at 639f…
+```
+
+With `--format json`, one line: `{"command":"report","dir":..,"profile":..,"checks":[..],"findings":[{"check":..,"entity":..,"message":..}],"metadata":{..}}`. `metadata` is the same as for `validate system`; `entity` is `null` for a finding that is about no single entity.
+
+## query
+
+```sh
+sam-<system> query DIR NAME [ID] [--format text|json]
+```
+
+One question from a fixed list; arbitrary goals are never accepted. The answers are sorted, one per line in text, or in `results` with `--format json` (with `query`, `arguments`, `metadata`). The system is validated and loaded as for `report`.
+
+| NAME | ID | Answers |
+|---|---|---|
+| `affected_by_failure` | any entity | The services lost if ID fails (with the system's quorum policy) |
+| `failure_domain` | an entity | Its racks |
+| `depends_on` | an entity | Everything it needs, directly or indirectly |
+| `health` | a component | `healthy`, `degraded`, `critical`, `stale` or `unknown` |
+| `missing_monitoring` | | The entities that must be monitored and are not |
+| `stale` | | `ID attribute` of every stale attribute or observation |
+
+Exit codes:
+- 0: answered, also with no answers
+- 1: an invalid system, or a policy error (conflicting hook answers)
+- 2: a usage error, an unknown NAME, an ID the model does not have, or another system's DIR
 
 ## Invalid fixtures
 

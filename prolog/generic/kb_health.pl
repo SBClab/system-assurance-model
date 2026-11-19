@@ -90,17 +90,69 @@ kb_severity(smart_passed, false, critical) :- !.
 kb_severity(nvme_critical_warning, 0, ok) :- !.
 kb_severity(nvme_critical_warning, _, critical) :- !.
 kb_severity(Metric, V, Severity) :-
-    kb_limit(Metric, D, C), !,
+    kb_effective_limit(Metric, high, D, C), !,
     (   C \== none, V >= C -> Severity = critical
     ;   V >= D -> Severity = degraded
     ;   Severity = ok
     ).
 kb_severity(Metric, V, Severity) :-
-    kb_low_limit(Metric, D, C),
+    kb_effective_limit(Metric, low, D, C),
     (   V < C -> Severity = critical
     ;   V < D -> Severity = degraded
     ;   Severity = ok
     ).
+
+% --- system thresholds (validation/thresholds.json, issue #20) ------------------------------
+
+% kb_threshold(Metric, Degraded, Critical): a system's limit for Metric, loaded by
+% kb_set_thresholds/1; default where the file does not give a value. Data, not code:
+% it can only be stricter than the engine's limit (kb_threshold_errors/4).
+:- dynamic(kb_threshold/3).
+
+% kb_set_thresholds(+List): replace the system thresholds; List of t(Metric, D, C).
+kb_set_thresholds(List) :-
+    retractall(kb_threshold(_, _, _)),
+    forall(member(t(M, D, C), List), assertz(kb_threshold(M, D, C))).
+
+% kb_effective_limit(?Metric, ?Kind, -Degraded, -Critical): the engine limit (Kind high:
+% kb_limit/3, low: kb_low_limit/3) with the system's values in its place.
+kb_effective_limit(Metric, Kind, D, C) :-
+    kb_engine_limit(Metric, Kind, D0, C0),
+    (   kb_threshold(Metric, D1, C1)
+    ->  kb_pick(D1, D0, D), kb_pick(C1, C0, C)
+    ;   D = D0, C = C0
+    ).
+
+kb_engine_limit(Metric, high, D, C) :- kb_limit(Metric, D, C).
+kb_engine_limit(Metric, low, D, C) :- kb_low_limit(Metric, D, C).
+
+kb_pick(default, Engine, Engine) :- !.
+kb_pick(System, _, System).
+
+% kb_threshold_errors(+Metric, +Degraded, +Critical, -Messages): why a system threshold
+% is not acceptable ([] if it is). A threshold may only be stricter than the engine's:
+% lower for a high limit, higher for a low limit; degraded must come before critical.
+kb_threshold_errors(Metric, D, C, Ms) :-
+    (   kb_engine_limit(Metric, Kind, D0, C0)
+    ->  findall(M, kb_threshold_error(Kind, D0, C0, D, C, M), Ms)
+    ;   format_to_atom(M, 'metric ~w has no engine limit (docs/policies/hardware-health.md)', [Metric]),
+        Ms = [M]
+    ).
+
+kb_threshold_error(Kind, D0, _, D, _, M) :-
+    D \== default, kb_looser(Kind, D, D0),
+    format_to_atom(M, 'degraded ~w is looser than the engine limit ~w', [D, D0]).
+kb_threshold_error(Kind, _, C0, _, C, M) :-
+    C \== default, C0 \== none, kb_looser(Kind, C, C0),
+    format_to_atom(M, 'critical ~w is looser than the engine limit ~w', [C, C0]).
+kb_threshold_error(Kind, D0, C0, D, C, M) :-
+    kb_pick(D, D0, De), kb_pick(C, C0, Ce),
+    Ce \== none, kb_looser(Kind, De, Ce),
+    format_to_atom(M, 'degraded ~w must not be beyond critical ~w', [De, Ce]).
+
+% kb_looser(+Kind, +System, +Engine): System would judge a worse value ok.
+kb_looser(high, S, E) :- S > E.
+kb_looser(low, S, E) :- S < E.
 
 % --- health of a component -------------------------------------------------------------
 

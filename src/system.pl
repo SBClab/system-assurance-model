@@ -55,7 +55,9 @@ system_semantic_errors(Manifest, Dir, Build, Opts, Errors, Model) :-
     findall(E, ( system_path(Manifest, Ptr, Rel), system_path_errors(Dir, Ptr, Rel, E) ), E3),
     system_model_errors(Manifest, Dir, E4, Model),
     system_profile_errors(Manifest, Dir, E5),
-    append(E1, E2, A), append(A, E3, B), append(B, E4, C), append(C, E5, Errors).
+    system_prolog_errors(Manifest, Dir, E6),
+    append(E1, E2, A), append(A, E3, B), append(B, E4, C), append(C, E5, D),
+    append(D, E6, Errors).
 
 % --- engine version and pin --------------------------------------------------
 
@@ -157,25 +159,56 @@ system_model_loaded(ok(Snap), Rel, Manifest, Errors, Snap) :-
     ),
     append(E1, E2, Errors).
 
-% --- validation profile -------------------------------------------------------------
+% --- validation profile and thresholds ----------------------------------------------
 
-% The files must be JSON; the selected profile must be defined in `profiles`.
-% Their content beyond that is defined with profile execution (#20).
+% The files must be valid against schemas/profiles.schema.json and
+% schemas/thresholds.schema.json, a threshold may only be stricter than the engine's
+% limit (kb_threshold_errors/4), and the selected profile must be defined in `profiles`.
 system_profile_errors(Manifest, Dir, Errors) :-
     (   json_get(Manifest, validation, V) -> true ; V = json([]) ),
     findall(E, ( member(Key, [profiles, thresholds]), json_get(V, Key, Rel),
-                 system_json_file_error(Dir, Rel, E) ), E1),
+                 system_json_file_errors(Dir, Key, Rel, E) ), E1),
     (   json_get(V, profile, Profile)
     ->  system_selected_profile_errors(V, Dir, Profile, E2)
     ;   E2 = []
     ),
     append(E1, E2, Errors).
 
-system_json_file_error(Dir, Rel, error(Rel, '', 'file is not valid JSON')) :-
+system_json_file_errors(Dir, Key, Rel, E) :-
     system_path_inside(Rel),
     system_join(Dir, Rel, Path),
     system_is_file(Path),
-    sam_load(Path, syntax).
+    sam_load(Path, Loaded),
+    (   Loaded == syntax
+    ->  E = error(Rel, '', 'file is not valid JSON')
+    ;   Loaded = ok(J),
+        system_content_errors(Key, J, Errors),
+        findall(error(Rel, P, M), member(error(P, M), Errors), Es),
+        member(E, Es)
+    ).
+
+% system_content_errors(+Key, +Json, -Errors): error(Pointer, Message) of one file.
+system_content_errors(Key, J, Errors) :-
+    system_content_schema(Key, Text),
+    from_json(Text, Schema),
+    schema_validate(Schema, J, SchemaErrors),
+    (   SchemaErrors == [], Key == thresholds
+    ->  json_get(J, thresholds, json(Ts)),
+        findall(error(P, M), ( member(Metric=Limit, Ts),
+                               system_limit(Limit, D, C),
+                               kb_threshold_errors(Metric, D, C, Ms),
+                               member(M, Ms),
+                               format_to_atom(P, '/thresholds/~w', [Metric]) ), Errors)
+    ;   Errors = SchemaErrors
+    ).
+
+system_content_schema(profiles, T) :- sam_profiles_schema_text(T).
+system_content_schema(thresholds, T) :- sam_thresholds_schema_text(T).
+
+% system_limit(+LimitObject, -Degraded, -Critical): default where not given.
+system_limit(L, D, C) :-
+    (   json_get(L, degraded, D) -> true ; D = default ),
+    (   json_get(L, critical, C) -> true ; C = default ).
 
 system_selected_profile_errors(V, Dir, Profile, Errors) :-
     (   \+ json_get(V, profiles, _)
@@ -192,6 +225,34 @@ system_selected_profile_errors(V, Dir, Profile, Errors) :-
             Errors = [error('system.json', '/validation/profile', M)]
         )
     ;   Errors = []                      % the file error is reported elsewhere
+    ).
+
+% system_checks(+Manifest, +Dir, -Checks): the checks of the selected profile, all
+% checks (kb_check_names/1) without a profile or without `checks`. For a system
+% that passed system_validate/4.
+system_checks(Manifest, Dir, Checks) :-
+    (   json_get(Manifest, validation, V),
+        json_get(V, profile, Profile),
+        json_get(V, profiles, Rel),
+        system_join(Dir, Rel, Path),
+        json_load(Path, J),
+        json_get(J, profiles, Ps),
+        json_get(Ps, Profile, P),
+        json_get(P, checks, Checks0)
+    ->  Checks = Checks0
+    ;   kb_check_names(Checks)
+    ).
+
+% system_thresholds(+Manifest, +Dir, -List): t(Metric, Degraded, Critical) of the
+% thresholds file, [] without one. For a system that passed system_validate/4.
+system_thresholds(Manifest, Dir, List) :-
+    (   json_get(Manifest, validation, V),
+        json_get(V, thresholds, Rel)
+    ->  system_join(Dir, Rel, Path),
+        json_load(Path, J),
+        json_get(J, thresholds, json(Ts)),
+        findall(t(M, D, C), ( member(M=L, Ts), system_limit(L, D, C) ), List)
+    ;   List = []
     ).
 
 % --- metadata ---------------------------------------------------------------------

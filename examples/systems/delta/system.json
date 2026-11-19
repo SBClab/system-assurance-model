@@ -1,0 +1,12 @@
+{
+  "schema_version": "1",
+  "system_id": "delta",
+  "description": "Example system without Prolog of its own (engine tests, issue #20): the engine defaults, every check, stricter thresholds.",
+  "engine": { "name": "system-assurance-model", "version": "0.1" },
+  "model": { "infrastructure": "model/infrastructure.json" },
+  "validation": {
+    "profile": "full",
+    "profiles": "validation/profiles.json",
+    "thresholds": "validation/thresholds.json"
+  }
+}

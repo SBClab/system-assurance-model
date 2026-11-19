@@ -1,0 +1,5 @@
+{
+  "profiles": {
+    "full": { "description": "Every check.", "max_snapshot_age_s": 900 }
+  }
+}

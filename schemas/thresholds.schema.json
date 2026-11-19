@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://code.sbclab.net/SBC/system-assurance-model/schemas/thresholds.schema.json",
+  "title": "Hardware health thresholds of a system repository (validation/thresholds.json)",
+  "description": "Per-metric limits in place of the engine's (docs/policies/hardware-health.md). Only stricter limits are accepted; that is checked by sam validate system (issue #20).",
+  "type": "object",
+  "required": ["thresholds"],
+  "additionalProperties": false,
+  "properties": {
+    "thresholds": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/limit" }
+    }
+  },
+  "$defs": {
+    "limit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "degraded": { "type": "number" },
+        "critical": { "type": "number" }
+      }
+    }
+  }
+}
