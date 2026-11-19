@@ -6,7 +6,7 @@ t_sys_build(build('1111111111111111111111111111111111111111', false)).
 
 t_sys(Dir, Errors, Meta) :-
     t_sys_build(B),
-    system_validate(Dir, B, opts(none, none), result(Errors, Meta)).
+    system_validate(Dir, B, opts(none, none, none), result(Errors, Meta)).
 
 % t_sys_error(+Dir, +File, +Pointer, +Part): Dir is invalid with an error on
 % File/Pointer whose message contains Part.
@@ -41,7 +41,7 @@ test_system_metadata_identifies_the_system :-
 test_system_records_the_given_revisions :-
     t_sys_build(B), B = build(C, _),
     R = '2222222222222222222222222222222222222222',
-    system_validate('examples/systems/beta', B, opts(R, C), result([], M)),
+    system_validate('examples/systems/beta', B, opts(R, C, none), result([], M)),
     t_sys_meta(M, system_revision, R), t_sys_meta(M, engine_pin, C).
 
 % --- engine version and pin -------------------------------------------------------
@@ -62,21 +62,21 @@ test_system_version_rule :-
 test_system_rejects_pin_mismatch :-
     t_sys_build(B),
     system_validate('examples/systems/beta', B,
-                    opts(none, '3333333333333333333333333333333333333333'), result(Es, _)),
+                    opts(none, '3333333333333333333333333333333333333333', none), result(Es, _)),
     member(error('system.json', '/engine', M), Es),
     sub_atom(M, _, _, _, 'the system pins engine 3333').
 
 test_system_rejects_pin_with_modified_or_unknown_engine :-
     t_sys_build(build(C, _)),
-    system_validate('examples/systems/beta', build(C, true), opts(none, C), result([error(_, '/engine', M1)], _)),
+    system_validate('examples/systems/beta', build(C, true), opts(none, C, none), result([error(_, '/engine', M1)], _)),
     sub_atom(M1, _, _, _, 'modified engine tree'),
-    system_validate('examples/systems/beta', build(unknown, true), opts(none, C), result([error(_, '/engine', M2)], Meta)),
+    system_validate('examples/systems/beta', build(unknown, true), opts(none, C, none), result([error(_, '/engine', M2)], Meta)),
     sub_atom(M2, _, _, _, 'unknown'),
     t_sys_meta(Meta, engine_commit, null).
 
 % Without a pin (ad hoc or acceptance runs) a modified engine is recorded, not rejected.
 test_system_records_modified_engine_without_pin :-
-    system_validate('examples/systems/beta', build(unknown, true), opts(none, none), result([], M)),
+    system_validate('examples/systems/beta', build(unknown, true), opts(none, none, none), result([], M)),
     t_sys_meta(M, engine_dirty, true).
 
 % --- manifest, paths, model, profile -------------------------------------------------
@@ -110,8 +110,8 @@ test_system_rejects_undefined_profile :-
 
 test_system_missing_manifest_is_io :-
     t_sys_build(B),
-    system_validate('examples/invalid/systems/no-manifest', B, opts(none, none), io(_)),
-    system_validate('examples/does-not-exist', B, opts(none, none), io(_)).
+    system_validate('examples/invalid/systems/no-manifest', B, opts(none, none, none), io(_)),
+    system_validate('examples/does-not-exist', B, opts(none, none, none), io(_)).
 
 % --- CLI ------------------------------------------------------------------------------
 

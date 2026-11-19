@@ -31,11 +31,13 @@ jobs:
         env:
           PLLIB: /home/user/lib/gprolog
 
-  # TLC model checks (make tla-check). Image built from tla/Dockerfile (tla/ci-image.sh).
+  # TLC model checks: the engine's models (make tla-check) and the system flow on the
+  # fixtures (make tla-system-test, needs sam). Image: prolog-utilities plus Java and
+  # git LFS, built from tla/Dockerfile (tla/ci-image.sh).
   tla:
     runs-on: nixos-amd64
     container:
-      image: code.sbclab.net/sbc/tla-ci:1
+      image: code.sbclab.net/sbc/tla-ci:2
       credentials:
         username: ${{ secrets.REGISTRY_USER }}
         password: ${{ secrets.PAT }}
@@ -61,3 +63,7 @@ jobs:
           fi
           java -version
       - run: make tla-check
+      - name: model-check the example systems' compositions (make tla-system)
+        run: make tla-system-test
+        env:
+          PLLIB: /home/user/lib/gprolog

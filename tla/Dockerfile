@@ -1,11 +1,14 @@
-# CI image for the TLA+ model checks (make tla-check, .forgejo/workflows/ci.yml job tla).
-# node: the workflow actions (checkout) run on node; the rest is what make tla-check needs.
+# CI image for the TLA+ model checks (.forgejo/workflows/ci.yml job tla): make tla-check,
+# and make tla-system, which needs sam (sam system-info, sam validate system --tla-result).
+# So: the prolog-utilities image (gplc, the pl_toolbox and pl_regexp libraries in
+# /home/user/lib/gprolog, node for the workflow actions) plus Java and git LFS.
 # The TLC jar is not in the image: it comes from git LFS (ext/tla2tools.jar).
 # Built per architecture and combined into one multi-arch tag: see ci-image.sh.
-# Adapted from the eLyKseeR modelling repository (tla+/Dockerfile), without python3.
-FROM node:22-bookworm-slim
+FROM ghcr.io/codiepp/prolog-utilities:latest
 
+USER root
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git git-lfs make default-jre-headless \
+ && apt-get install -y --no-install-recommends ca-certificates git git-lfs default-jre-headless \
  && git lfs install --system \
  && rm -rf /var/lib/apt/lists/*
+USER user

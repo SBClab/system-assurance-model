@@ -65,7 +65,7 @@ Schema: [`schemas/system.schema.json`](../../schemas/system.schema.json), embedd
 | `engine.version` | yes | `MAJOR.MINOR` of the engine the system needs (see [Versions](#versions)) |
 | `model.infrastructure` | yes | The canonical snapshot of the system ([canonical-model.md](canonical-model.md)); validated like `sam validate model` |
 | `prolog.entrypoint` | no | The system's Prolog entry point. Must exist and pass the source check; `make system` links it with the engine ([prolog-model.md](prolog-model.md#system-prolog)) |
-| `tla.specification`, `tla.configuration` | no, both or neither | The system's TLA+ composition and TLC configuration. Must exist; model checking them follows in the TLA+ part of #20 |
+| `tla.specification`, `tla.configuration` | no, both or neither | The system's TLA+ composition and TLC configuration. Must exist; `make tla-system` model-checks them ([below](#model-checking-the-composition)) |
 | `validation.profile` | no | The selected profile; must be a key of `profiles` in the `validation.profiles` file |
 | `validation.profiles`, `validation.thresholds` | no | [Profiles and thresholds](#validation-profiles-and-thresholds); valid against `schemas/profiles.schema.json` and `schemas/thresholds.schema.json` |
 | `observations.repository` | no | The `sam-<system>-observations` repository; `https://` only |
@@ -78,12 +78,13 @@ Every path is relative to the repository root, uses only `A-Za-z0-9._/-`, and ha
 ```sh
 make -C engine validate-system SYSTEM=..              # what a system's CI runs, from the system root
 make -C engine validate-system SYSTEM=.. FORMAT=json
+make -C engine validate-system SYSTEM=.. TLA_RESULT=build/tlc/<system_id>.json   # with the TLC result
 engine/build/sam validate system .                    # ad hoc: no revisions, no pin check
 ```
 
 `make validate-system` (in the engine) builds `sam` from `engine/`, refuses a system tree with uncommitted changes (which includes `engine/` not at the pinned commit), and calls `sam validate system` with `--system-revision` (the system's `HEAD`) and `--engine-pin` (the commit `HEAD` records for `engine/`). git runs in the Makefile only: `sam` itself runs no programs. Output and exit codes: [cli.md](../cli.md#validate-system).
 
-Order: the manifest structure first, then, if the structure is valid, the engine version, the engine pin, the paths, the infrastructure model, the profiles and thresholds, and the system's Prolog source. Validation must pass before any system-specific reasoning or formal verification starts.
+Order: the manifest structure first, then, if the structure is valid, the engine version, the engine pin, the paths, the infrastructure model, the profiles and thresholds, the system's Prolog source, and, with `--tla-result`, the TLC result. Validation must pass before any system-specific reasoning or formal verification starts.
 
 ## The system's own binary
 
@@ -126,6 +127,35 @@ engine/build/sam-<system_id> query . affected_by_failure host:node-01
 { "thresholds": { "temperature": { "degraded": 50, "critical": 60 }, "nvme_available_spare": { "degraded": 30 } } }
 ```
 
+## Model-checking the composition
+
+```sh
+make -C engine tla-system SYSTEM=..                   # TLC; writes engine/build/tlc/<system_id>.json
+make -C engine validate-system SYSTEM=.. TLA_RESULT=build/tlc/<system_id>.json
+```
+
+`make tla-system` validates the system (`sam system-info`), then runs TLC on `tla.specification` with `tla.configuration`:
+- with the engine's reusable modules (`tla/modules/`) on the TLA+ library path, so the composition can `INSTANCE` them by name
+- only with the pinned jar (`ext/tla2tools.jar.sha256`); any other jar, such as an LFS pointer, is refused
+- with `-deadlock`: the bounded models end in states without successors, which is not an error
+
+It writes the log `build/tlc/<system_id>.out` and the result `build/tlc/<system_id>.json` ([`schemas/tlc-result.schema.json`](../../schemas/tlc-result.schema.json)), and exits 0 only if TLC passed:
+
+```json
+{"tlc_version":"2.19","jar_sha256":"7a08…","specification":"tla/System.tla","configuration":"tla/System.cfg","outcome":"passed"}
+```
+
+`outcome` is `passed`, `violation` (TLC exit codes 10 to 14: a counterexample) or `error` (TLC did not finish). `sam validate system --tla-result FILE` records the result in the metadata (`tla`). The system is invalid if the result is not structurally valid, names another specification or configuration than the manifest, comes from another jar than the engine's, or is not `passed`. The result carries no digest of the spec files, so it must come from the same checkout (the same CI run).
+
+### Reusable modules
+
+A module in `tla/modules/` that systems compose lists its interface in its header comment:
+- `CONSTANTS`: what the system supplies, by `INSTANCE ... WITH` or as its own constants of the same name (set in its `.cfg`)
+- `VARIABLES`: the system declares them under the same names
+- the `Spec`, invariants and properties it defines; a system re-exports the ones it checks (`Authenticity == Obs!Authenticity`), because a `.cfg` cannot name `Obs!Authenticity`
+
+`ObserverProtocol` is the first such module. [`examples/systems/alpha/tla/System.tla`](../../examples/systems/alpha/tla/System.tla) composes it with alpha's bounds; `examples/invalid/systems/tla-violation` is the same composition with an engine that does not check signers, which TLC must refute.
+
 ## Versions
 
 - **Engine version.** `sam --version` prints `MAJOR.MINOR.PATCH`. A manifest's `engine.version` names `MAJOR.MINOR`. Before 1.0 the minor version must be equal, because anything may change between minor versions. From 1.0 on the major version must be equal and the engine's minor version at least the manifest's. A mismatch is an error that names both versions.
@@ -133,7 +163,7 @@ engine/build/sam-<system_id> query . affected_by_failure host:node-01
 - **Canonical schema.** `schema_version` of the model, as for `sam validate model` (supported up to 1.1).
 - **Revisions.** `make build-data` writes the engine commit and whether the engine tree had changes into `build/sam_build_data.pl`, which is linked into `sam` (outside a git checkout: unknown). With `--engine-pin` the binary must be built from exactly the pinned commit from an unmodified tree; without it, the result only records the engine's state.
 
-Every result of `validate system` carries a `metadata` object: `system_id`, `system_revision`, `engine_version`, `engine_commit`, `engine_dirty`, `engine_pin`, `manifest_schema_version`, `model_schema_version`, `profile`. The TLC version and configuration are added with #20.
+Every result of `validate system` carries a `metadata` object: `system_id`, `system_revision`, `engine_version`, `engine_commit`, `engine_dirty`, `engine_pin`, `manifest_schema_version`, `model_schema_version`, `profile`, and `tla`: the TLC result given with `--tla-result` ([above](#model-checking-the-composition)), or `null`.
 
 ## Observations repository
 
@@ -171,6 +201,6 @@ git clone --recursive <system-repo>       # a plain clone leaves engine/ empty
 ## Rules
 
 - The engine reads system repositories and never embeds them; system data never modifies engine rules. A system's Prolog is linked into a binary of its own (`make system`), never consulted at run time; it extends the generic rules only through the declared hooks ([prolog-model.md](prolog-model.md#extension-points)), and the linker refuses any redefinition of an engine predicate.
-- Every validation result records the engine revision, system repository revision and schema versions; the TLA+ checker version follows with #20.
-- The TLA+ tools (TLC) are owned by the engine: `ext/tla2tools.jar`, reached from a system repository as `engine/ext/tla2tools.jar`. System repositories do not vendor their own copy; the pinned engine fixes the checker version, and the jar's SHA-256 is recorded in `docs/development.md`.
+- Every validation result records the engine revision, system repository revision and schema versions, and, with a TLC result, the checker version and the SHA-256 of its jar.
+- The TLA+ tools (TLC) are owned by the engine: `ext/tla2tools.jar`, reached from a system repository as `engine/ext/tla2tools.jar`. System repositories do not vendor their own copy; the pinned engine fixes the checker version, and the jar's SHA-256 is pinned in `ext/tla2tools.jar.sha256`.
 - Credentials, private keys and secrets are never committed to either repository.

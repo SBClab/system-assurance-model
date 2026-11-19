@@ -36,7 +36,7 @@ sam_positional([A|T], P0, F0, P, F) :-
 sam_exec_system_info(Args, Code, Out, Err) :-
     (   sam_positional(Args, [], text, [Dir], text)
     ->  sam_build(C, D),
-        system_validate(Dir, build(C, D), opts(none, none), Result),
+        system_validate(Dir, build(C, D), opts(none, none, none), Result),
         sam_system_info(Result, Dir, Code, Out, Err)
     ;   Code = 2, Out = '', sam_usage(Err)
     ).
@@ -87,7 +87,7 @@ sam_in_system(Dir, Format, Cmd, Code, Out, Err) :-
 % validated first; an invalid one prints its validation report.
 sam_system_command(Id, Dir, Format, Cmd, Code, Out, Err) :-
     sam_build(C, D),
-    system_validate(Dir, build(C, D), opts(none, none), Result),
+    system_validate(Dir, build(C, D), opts(none, none, none), Result),
     (   Result = result([], Meta)
     ->  json_get(Meta, system_id, SysId),
         (   SysId == Id

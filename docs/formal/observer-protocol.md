@@ -2,6 +2,8 @@
 
 [`tla/modules/ObserverProtocol.tla`](../../tla/modules/ObserverProtocol.tla) models the push protocol of [remote-observer.md](../security/remote-observer.md) (issue #8): authorization and execution of operations on the host, failure, publishing, attacks on the repository, and the engine's acceptance and rejection.
 
+A system composes it with its own hosts and bounds (`INSTANCE ObserverProtocol WITH ...`); the interface is in the module's header, the convention in [repositories.md](../architecture/repositories.md#reusable-modules).
+
 ```sh
 make tla-check        # needs Java; runs both models below
 ```

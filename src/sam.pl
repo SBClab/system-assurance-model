@@ -2,7 +2,8 @@
 %
 %   sam validate schema FILE [--format text|json]   structure only
 %   sam validate model FILE [--format text|json]    structure and semantics
-%   sam validate system DIR [--system-revision SHA] [--engine-pin SHA] [--format text|json]
+%   sam validate system DIR [--system-revision SHA] [--engine-pin SHA]
+%                       [--tla-result FILE] [--format text|json]
 %                                                   a system repository (src/system.pl)
 %   sam system-info DIR, sam-<system> report|query  src/sam_report.pl (issue #20)
 %
@@ -41,14 +42,14 @@ sam_exec([report|Rest], Code, Out, Err) :- !, sam_exec_report(Rest, Code, Out, E
 sam_exec([query|Rest], Code, Out, Err) :- !, sam_exec_query(Rest, Code, Out, Err).
 sam_exec(_, 2, '', Usage) :- sam_usage(Usage).
 
-sam_usage('usage: sam validate schema FILE [--format text|json]\n       sam validate model FILE [--format text|json]\n       sam validate system DIR [--system-revision SHA] [--engine-pin SHA] [--format text|json]\n       sam system-info DIR\n       sam-<system> report DIR [--format text|json]\n       sam-<system> query DIR NAME [ID] [--format text|json]\n       sam --version | --help\n').
+sam_usage('usage: sam validate schema FILE [--format text|json]\n       sam validate model FILE [--format text|json]\n       sam validate system DIR [--system-revision SHA] [--engine-pin SHA] [--tla-result FILE] [--format text|json]\n       sam system-info DIR\n       sam-<system> report DIR [--format text|json]\n       sam-<system> query DIR NAME [ID] [--format text|json]\n       sam --version | --help\n').
 
 sam_exec_validate([system|Rest], Code, Out, Err) :-
-    sam_system_options(Rest, opt(none, none, none, text), opt(Dir, Rev, Pin, Format)),
+    sam_system_options(Rest, opt(none, none, none, none, text), opt(Dir, Rev, Pin, Tla, Format)),
     Dir \== none,
     !,
     sam_build(Commit, Dirty),
-    system_validate(Dir, build(Commit, Dirty), opts(Rev, Pin), Result),
+    system_validate(Dir, build(Commit, Dirty), opts(Rev, Pin, Tla), Result),
     sam_system_result(Result, Dir, Format, Code, Out, Err).
 sam_exec_validate([Sub|Rest], Code, Out, Err) :-
     memberchk(Sub, [schema, model]),
@@ -67,20 +68,24 @@ sam_options([A|T], none, Format0, File, Format) :-
     \+ sub_atom(A, 0, 2, _, '--'), !,
     sam_options(T, A, Format0, File, Format).
 
-% sam_system_options(+Args, +Opt0, -Opt): opt(Dir, SystemRevision, EnginePin, Format).
+% sam_system_options(+Args, +Opt0, -Opt):
+% opt(Dir, SystemRevision, EnginePin, TlaResult, Format).
 sam_system_options([], O, O).
-sam_system_options(['--format', V|T], opt(D, R, P, _), O) :-
+sam_system_options(['--format', V|T], opt(D, R, P, L, _), O) :-
     memberchk(V, [text, json]), !,
-    sam_system_options(T, opt(D, R, P, V), O).
-sam_system_options(['--system-revision', V|T], opt(D, none, P, F), O) :-
+    sam_system_options(T, opt(D, R, P, L, V), O).
+sam_system_options(['--system-revision', V|T], opt(D, none, P, L, F), O) :-
     sam_revision(V), !,
-    sam_system_options(T, opt(D, V, P, F), O).
-sam_system_options(['--engine-pin', V|T], opt(D, R, none, F), O) :-
+    sam_system_options(T, opt(D, V, P, L, F), O).
+sam_system_options(['--engine-pin', V|T], opt(D, R, none, L, F), O) :-
     sam_revision(V), !,
-    sam_system_options(T, opt(D, R, V, F), O).
-sam_system_options([A|T], opt(none, R, P, F), O) :-
+    sam_system_options(T, opt(D, R, V, L, F), O).
+sam_system_options(['--tla-result', V|T], opt(D, R, P, none, F), O) :-
+    \+ sub_atom(V, 0, 2, _, '--'), !,
+    sam_system_options(T, opt(D, R, P, V, F), O).
+sam_system_options([A|T], opt(none, R, P, L, F), O) :-
     \+ sub_atom(A, 0, 2, _, '--'), !,
-    sam_system_options(T, opt(A, R, P, F), O).
+    sam_system_options(T, opt(A, R, P, L, F), O).
 
 % sam_revision(+A): a full git object name (SHA-1 or SHA-256, lowercase hex).
 sam_revision(A) :-
@@ -118,8 +123,12 @@ sam_meta_line(json(Ps), Line) :-
     memberchk(engine_version=V, Ps), memberchk(engine_commit=C, Ps),
     memberchk(engine_dirty=D, Ps),
     (   D == true -> Mod = ' (modified)' ; Mod = '' ),
+    (   memberchk(tla=json(TP), Ps), memberchk(tlc_version=TV, TP), memberchk(outcome=TO, TP)
+    ->  format_to_atom(Tlc, ', TLC ~w ~w', [TV, TO])
+    ;   Tlc = ''
+    ),
     findall(T, ( member(X, [Id, Rev, C]), ( X == null -> T = unknown ; T = X ) ), [Id1, Rev1, C1]),
-    format_to_atom(Line, '  system ~w at ~w, engine ~w at ~w~w~n', [Id1, Rev1, V, C1, Mod]).
+    format_to_atom(Line, '  system ~w at ~w, engine ~w at ~w~w~w~n', [Id1, Rev1, V, C1, Mod, Tlc]).
 
 sam_concat_all([], '').
 sam_concat_all([A|T], Out) :- sam_concat_all(T, R), atom_concat(A, R, Out).

@@ -7,7 +7,7 @@
 # Registry paths must be lowercase: sbc, not SBC (Forgejo owner names are case-insensitive).
 set -eu
 IMAGE=${IMAGE:-code.sbclab.net/sbc/tla-ci}
-TAG=${TAG:-1}
+TAG=${TAG:-2}
 cd "$(dirname "$0")"
 case "${1:-}" in
   amd64|arm64)

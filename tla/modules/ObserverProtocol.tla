@@ -15,6 +15,18 @@
 (* server (holds no key) forge commits on any branch; the server also      *)
 (* replays, copies and rewinds commits. Network failure is the absence of  *)
 (* a Publish step, a failed or timed-out operation is Observe(_, _, FALSE).*)
+(*                                                                         *)
+(* Interface (docs/architecture/repositories.md#reusable-modules):         *)
+(*   CONSTANTS  Hosts, Compromised, Ops, AllowedOps: the system's hosts    *)
+(*              and operations; MaxSeq, MaxTime, MaxAge, MaxForged,        *)
+(*              MaxTamper: bounds for TLC; VerifySigner: TRUE              *)
+(*   VARIABLES  clock, nextSeq, spool, executed, rejected, branch, last,   *)
+(*              forged, tampered: declare them under these names           *)
+(*   Spec       Init /\ [][Next]_vars                                      *)
+(*   Invariants TypeOK, NoForbiddenExecution, RejectOnlyForbidden,         *)
+(*              Authenticity, Freshness, RoleSeparation                    *)
+(*   Properties Monotonic                                                  *)
+(* Example: examples/systems/alpha/tla/System.tla.                         *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences
 

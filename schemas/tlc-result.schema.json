@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://code.sbclab.net/SBC/system-assurance-model/schemas/tlc-result.schema.json",
+  "title": "TLC result of a system's TLA+ composition (build/tlc/<system_id>.json)",
+  "description": "Written by make tla-system, read by sam validate system --tla-result (issue #20, docs/architecture/repositories.md).",
+  "type": "object",
+  "required": ["tlc_version", "jar_sha256", "specification", "configuration", "outcome"],
+  "additionalProperties": false,
+  "properties": {
+    "tlc_version": { "type": "string", "description": "TLC's version as it prints it (2.19), or unknown" },
+    "jar_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the tla2tools.jar that ran" },
+    "specification": { "type": "string", "description": "tla.specification of the manifest, relative to the system root" },
+    "configuration": { "type": "string", "description": "tla.configuration of the manifest" },
+    "outcome": { "enum": ["passed", "violation", "error"], "description": "passed: no invariant or property violated; violation: TLC found a counterexample; error: TLC did not finish (parse error, no Java, ...)" }
+  }
+}

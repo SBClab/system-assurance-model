@@ -13,7 +13,7 @@ This repository is the **generic assurance engine**. System-specific data lives 
 | `prolog/generic/` | Generic reasoning rules of the knowledge base (`kb_*.pl`; hardware health in `kb_health.pl`, extension points in `kb_hooks.pl`, profile checks and queries in `kb_checks.pl`), independent of any system; see [architecture/prolog-model.md](architecture/prolog-model.md) |
 | `prolog/libraries/` | Reusable Prolog libraries |
 | `tla/modules/` | Reusable TLA+ modules; system compositions live in system repos |
-| `ext/` | Vendored external tools: `tla2tools.jar` (TLA+ tools, includes the TLC model checker) |
+| `ext/` | Vendored external tools: `tla2tools.jar` (TLA+ tools, includes the TLC model checker) and its pin `tla2tools.jar.sha256` |
 | `adapters/` | Infrastructure adapters (IaC, Kubernetes, ...), always optional |
 | `collectors/common/` | Collector interface (`sam-collect`): runner, normalizer, shared parsers and text tools; see [architecture/collector-interface.md](architecture/collector-interface.md) |
 | `collectors/linux/`, `collectors/freebsd/`, `collectors/darwin/` | Platform-specific, read-only collectors: the command allowlist and the parsers ([Linux](collectors/linux.md), [FreeBSD](collectors/freebsd.md), [macOS](collectors/macos.md)) |
@@ -37,7 +37,7 @@ GNU Prolog is the implementation basis. No Python.
   java -cp ext/tla2tools.jar tlc2.TLC -config tla/<Spec>.cfg tla/<Spec>.tla
   ```
 
-  `make tla-check` runs the engine's own models (`tla/modules/ObserverProtocol.tla`, [docs/formal/observer-protocol.md](formal/observer-protocol.md)); `JAVA=...` selects the runtime. From a system repository the jar is `engine/ext/tla2tools.jar`. The vendored jar is TLC 2.19 (8 August 2024, rev `5a47802`), pinned by checksum (SHA-256 `7a081106cccc86a6f739bfc1f79c0240758b08fd863b3ee9cb5634f958da73f6`). Update both values whenever the jar is replaced, and record the checker version in validation results (#20). Verified with OpenJDK 27; the CI TLA+ job runs in image `tla-ci` build from [tla/Dockerfile](tla/Dockerfile) with [tla/ci-image.sh](tla/ci-image.sh).
+  `make tla-check` runs the engine's own models (`tla/modules/ObserverProtocol.tla`, [docs/formal/observer-protocol.md](formal/observer-protocol.md)); `JAVA=...` selects the runtime. From a system repository the jar is `engine/ext/tla2tools.jar`. `make tla-system SYSTEM=<dir>` checks a system's composition ([repositories.md](architecture/repositories.md#model-checking-the-composition)). The vendored jar is TLC 2.19 (8 August 2024, rev `5a47802`), pinned by its SHA-256 in `ext/tla2tools.jar.sha256` (`sha256sum -c` format). That file is embedded in `sam` (`make embed`): `make tla-system` runs only the pinned jar, and `sam validate system --tla-result` accepts only results of it. Replace the jar and the pin together, then `make embed`. Verified with OpenJDK 27 and 21; the CI TLA+ job runs in image `code.sbclab.net/sbc/tla-ci:2` (prolog-utilities plus Java, so `make tla-system` can build `sam`), built from [tla/Dockerfile](../tla/Dockerfile) with [tla/ci-image.sh](../tla/ci-image.sh).
 - No runtime dependency on Prometheus, Kubernetes or a specific infrastructure provider; those are optional adapters. There is no package manager: dependencies are vendored under `prolog/libraries/` or provided by the image.
 
 ## Test and lint
@@ -51,9 +51,11 @@ The `Makefile` wraps the commands below (plain make, works with GNU and BSD make
 | `make sam-test` | build `sam` and test the binary on the fixtures: exit codes 0, 1 and 2, and JSON output. `make check` tests the Prolog code, this tests the compiled executable |
 | `make system SYSTEM=<dir>` | build `build/sam-<system_id>`: the engine linked with the system's Prolog; see [architecture/repositories.md](architecture/repositories.md#the-systems-own-binary) |
 | `make system-test` | build the binaries of `examples/systems/gamma` and `delta` and test them: same model, different policies, different answers; a system that redefines an engine predicate is refused by validation and by the linker |
+| `make tla-system SYSTEM=<dir>` | model-check the system's TLA+ composition with TLC; writes `build/tlc/<system_id>.json` (needs `sam` and Java) |
+| `make tla-system-test` | the TLC flow on the fixtures: `alpha` passes and its result validates, `tla-violation` violates Authenticity and its result makes the system invalid |
 | `make collect` | build `build/sam-collect`, the hardware inventory collector (see below) |
 | `make collect-test` | build `sam` and `sam-collect` and test the collector binary: replay of every fixture, collecting this machine for real, and capture-then-replay giving the identical snapshot |
-| `make embed` | regenerate `src/sam_schema_data.pl` after a schema change |
+| `make embed` | regenerate `src/sam_schema_data.pl` after a schema change or a new TLC pin |
 | `make build-data` | write `build/sam_build_data.pl` (not committed): the engine commit and whether the tree has changes, linked into `sam` and `sam-collect` and loaded by `check`; those targets run it themselves. Outside a git checkout the commit is unknown |
 | `make validate-system SYSTEM=<dir> [FORMAT=json]` | validate a system repository with its revisions and engine pin; see [architecture/repositories.md](architecture/repositories.md#validating-a-system-repository) |
 | `make docker-check`, `docker-sam`, `docker-sam-test`, `docker-system-test`, `docker-collect`, `docker-collect-test`, `docker-embed` | the same inside the `prolog-utilities` image (needs Docker). The Linux binaries get the suffix `-docker` (`build/sam-docker`, `build/check-docker`) so they coexist with the native ones; run `build/sam-docker` inside the image: `docker run --rm -v "$PWD:/w" -w /w --entrypoint build/sam-docker ghcr.io/codiepp/prolog-utilities:latest validate model FILE` |
@@ -81,7 +83,7 @@ make build-data && gplc -o build/sam scripts/sam_main.pl src/*.pl prolog/generic
 build/sam validate model examples/reference-infrastructure.json
 ```
 
-See [cli.md](cli.md). The binary carries the schemas it was built with: `src/sam_schema_data.pl` is generated from the schemas in `schemas/` (the `embedded/2` table of `scripts/embed_schema.pl`) and committed. After every schema change regenerate it with `make embed` (the `test_*_embedded_*` tests fail otherwise); without make:
+See [cli.md](cli.md). The binary carries the schemas it was built with: `src/sam_schema_data.pl` is generated from the schemas in `schemas/` and `ext/tla2tools.jar.sha256` (the `embedded/2` table of `scripts/embed_schema.pl`) and committed. After every change of one of them regenerate it with `make embed` (the `test_*_embedded_*` tests fail otherwise); without make:
 
 ```sh
 gplc -o build/embed_schema scripts/embed_schema.pl && build/embed_schema > src/sam_schema_data.pl

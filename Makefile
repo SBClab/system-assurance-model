@@ -13,10 +13,13 @@
 #   make embed      regenerate src/sam_schema_data.pl after a schema change
 #   make build-data write build/sam_build_data.pl: the engine commit and whether the tree
 #                   is modified (done by sam, collect and check)
-#   make validate-system SYSTEM=<dir> [FORMAT=json]
+#   make validate-system SYSTEM=<dir> [FORMAT=json] [TLA_RESULT=build/tlc/<system_id>.json]
 #                   validate a system repository with its revisions and engine pin
 #                   (what a system's CI runs: make -C engine validate-system SYSTEM=..)
-#   make tla-check  model-check the TLA+ specs with TLC (needs Java; runs in the CI image 'code.sbclab.net/SBC/tla-ci')
+#   make tla-check  model-check the TLA+ specs with TLC (needs Java; runs in the CI image code.sbclab.net/sbc/tla-ci)
+#   make tla-system SYSTEM=<dir>
+#                   model-check the system's TLA+ composition: build/tlc/<system_id>.json
+#   make tla-system-test  the TLC flow on the fixtures (alpha passes, tla-violation fails)
 #   make docker-check | docker-sam | docker-sam-test | docker-system-test | docker-collect | docker-collect-test | docker-embed
 #                   the same inside the prolog-utilities image; the binaries get the
 #                   suffix -docker (build/sam-docker, build/check-docker, ...) so they
@@ -42,7 +45,7 @@ ENGINE = src/*.pl prolog/generic/*.pl
 SAM = build/sam$(SUFFIX)
 COLLECT = build/sam-collect$(SUFFIX)
 
-.PHONY: all sam sam-test system system-test collect collect-test check embed build-data validate-system tla-check clean docker-check docker-sam docker-sam-test docker-system-test docker-collect docker-collect-test docker-embed
+.PHONY: all sam sam-test system system-test collect collect-test check embed build-data validate-system tla-check tla-system tla-system-test clean docker-check docker-sam docker-sam-test docker-system-test docker-collect docker-collect-test docker-embed
 
 all: sam
 
@@ -71,14 +74,16 @@ collect: build-data
 
 # The system repository's revision and its engine pin come from git here, so that
 # sam itself runs no programs. A modified system tree (including engine/ not at the
-# pinned commit) is refused before sam runs.
+# pinned commit) is refused before sam runs. TLA_RESULT: the file make tla-system wrote,
+# recorded in the result (sam validate system --tla-result).
 validate-system: sam
 	@if [ -z "$(SYSTEM)" ]; then echo "usage: make validate-system SYSTEM=<system repository>"; exit 2; fi; \
 	s=$$(git -C "$(SYSTEM)" status --porcelain) || exit 2; \
 	if [ -n "$$s" ]; then echo "validate-system: $(SYSTEM) has uncommitted changes:"; echo "$$s"; exit 1; fi; \
 	rev=$$(git -C "$(SYSTEM)" rev-parse HEAD) || exit 2; \
 	pin=$$(git -C "$(SYSTEM)" rev-parse HEAD:engine 2>/dev/null) || { echo "validate-system: $(SYSTEM) has no engine/ submodule"; exit 1; }; \
-	$(SAM) validate system "$(SYSTEM)" --system-revision "$$rev" --engine-pin "$$pin" --format $(FORMAT)
+	if [ -n "$(TLA_RESULT)" ]; then set -- --tla-result "$(TLA_RESULT)"; else set --; fi; \
+	$(SAM) validate system "$(SYSTEM)" --system-revision "$$rev" --engine-pin "$$pin" "$$@" --format $(FORMAT)
 
 # A system's own binary (issue #20, docs/architecture/prolog-model.md#system-prolog):
 # the engine and the system's prolog.entrypoint (with the files it includes) linked
@@ -115,9 +120,14 @@ sam-test: sam
 	for d in examples/systems/*/; do expect 0 $(SAM) validate system $$d; done; \
 	for d in examples/invalid/systems/*/; do \
 	  case $$d in *no-manifest/) expect 2 $(SAM) validate system $$d;; \
+	              *tla-violation/) expect 0 $(SAM) validate system $$d;; \
 	              *) expect 1 $(SAM) validate system $$d;; esac; \
 	done; \
 	expect 2 $(SAM) validate system examples/systems/alpha --engine-pin HEAD; \
+	expect 1 $(SAM) validate system examples/invalid/systems/tla-violation --tla-result examples/invalid/tlc/violation.json; \
+	for f in examples/invalid/tlc/*.json; do expect 1 $(SAM) validate system examples/systems/alpha --tla-result $$f; done; \
+	expect 0 $(SAM) validate system examples/systems/alpha --tla-result examples/tlc/alpha.json; \
+	expect 2 $(SAM) validate system examples/systems/alpha --tla-result examples/does-not-exist.json; \
 	out=$$($(SAM) validate model examples/invalid/duplicate-id.json --format json) || true; \
 	case $$out in \
 	  '{"valid":false,'*) echo "ok   json output of an invalid snapshot";; \
@@ -232,6 +242,57 @@ tla-check:
 	if grep -q 'Invariant Authenticity is violated' build/tlc/observer-nosigner.out; \
 	then echo "ok   ObserverProtocolNoSigner: Authenticity violated as expected"; \
 	else echo "FAIL ObserverProtocolNoSigner: expected an Authenticity violation (build/tlc/observer-nosigner.out)"; fail=1; fi; \
+	exit $$fail
+
+# TLC on a system's composition (issue #20, docs/architecture/repositories.md):
+# tla.specification with tla.configuration (from `sam system-info`), with the engine's
+# reusable modules (tla/modules) on the TLA+ library path. TLC runs in the spec's own
+# directory: given a path with a directory, TLC 2.19 ignores TLA-Library. Only the
+# pinned jar runs (ext/tla2tools.jar.sha256). Writes build/tlc/<system_id>.json
+# (schemas/tlc-result.schema.json) and the log build/tlc/<system_id>.out; exit 0 only
+# if TLC passed. TLC exit codes 10-14 are violations, anything else an error.
+tla-system: sam
+	@if [ -z "$(SYSTEM)" ]; then echo "usage: make tla-system SYSTEM=<system repository>"; exit 2; fi; \
+	info=$$($(SAM) system-info "$(SYSTEM)") || exit 1; \
+	id=$$(echo "$$info" | sed -n 's/^system_id=//p'); \
+	spec=$$(echo "$$info" | sed -n 's/^tla_specification=//p'); \
+	cfg=$$(echo "$$info" | sed -n 's/^tla_configuration=//p'); \
+	if [ -z "$$spec" ]; then echo "tla-system: $(SYSTEM) has no tla.specification"; exit 1; fi; \
+	sha=$$( { sha256sum ext/tla2tools.jar 2>/dev/null || shasum -a 256 ext/tla2tools.jar 2>/dev/null || sha256 -r ext/tla2tools.jar; } | cut -d' ' -f1); \
+	pin=$$(cut -d' ' -f1 ext/tla2tools.jar.sha256); \
+	if [ "$$sha" != "$$pin" ]; then echo "tla-system: ext/tla2tools.jar has SHA-256 $$sha, pinned is $$pin (an LFS pointer? git lfs pull)"; exit 1; fi; \
+	root=$$(pwd -P); sys=$$(cd "$(SYSTEM)" && pwd -P); mkdir -p build/tlc; \
+	rc=0; ( cd "$$sys/$$(dirname "$$spec")" && \
+	  $(JAVA) -DTLA-Library="$$root/tla/modules" -XX:+UseParallelGC -cp "$$root/ext/tla2tools.jar" tlc2.TLC \
+	    -deadlock -workers auto -metadir "$$root/build/tlc/$$id" -config "$$sys/$$cfg" "$$(basename "$$spec")" \
+	) > "build/tlc/$$id.out" 2>&1 || rc=$$?; \
+	case $$rc in 0) outcome=passed ;; 1[0-4]) outcome=violation ;; *) outcome=error ;; esac; \
+	ver=$$(sed -n 's/^TLC2 Version \([^ ]*\) .*/\1/p' "build/tlc/$$id.out" | head -n 1); \
+	printf '{"tlc_version":"%s","jar_sha256":"%s","specification":"%s","configuration":"%s","outcome":"%s"}\n' \
+	  "$${ver:-unknown}" "$$sha" "$$spec" "$$cfg" "$$outcome" > "build/tlc/$$id.json"; \
+	echo "TLC $${ver:-unknown} $$outcome: build/tlc/$$id.json (log build/tlc/$$id.out)"; \
+	[ "$$outcome" = passed ]
+
+# The TLC flow on the fixtures: alpha's composition passes and its result validates;
+# tla-violation's (the engine without signer check) violates Authenticity, so its
+# result says violation and makes the system invalid; beta has no composition.
+tla-system-test: sam
+	@fail=0; \
+	expect() { want=$$1; shift; rc=0; "$$@" >/dev/null 2>&1 || rc=$$?; \
+	  if [ $$rc -eq $$want ]; then echo "ok   [$$want] $$*"; \
+	  else echo "FAIL [exit $$rc, want $$want] $$*"; fail=1; fi; }; \
+	rc=0; $(MAKE) tla-system SYSTEM=examples/systems/alpha > build/tla-system-alpha.out 2>&1 || rc=$$?; \
+	if [ $$rc -eq 0 ] && grep -q '"outcome":"passed"' build/tlc/alpha.json; then echo "ok   alpha: TLC passed"; \
+	else echo "FAIL alpha: TLC did not pass (build/tlc/alpha.out)"; fail=1; fi; \
+	expect 0 $(SAM) validate system examples/systems/alpha --tla-result build/tlc/alpha.json; \
+	rc=0; $(MAKE) tla-system SYSTEM=examples/invalid/systems/tla-violation > build/tla-system-violation.out 2>&1 || rc=$$?; \
+	if [ $$rc -ne 0 ] && grep -q '"outcome":"violation"' build/tlc/beta.json && \
+	   grep -q 'Invariant Authenticity is violated' build/tlc/beta.out; then echo "ok   tla-violation: TLC reports the Authenticity violation"; \
+	else echo "FAIL tla-violation: expected an Authenticity violation (build/tlc/beta.out)"; fail=1; fi; \
+	expect 1 $(SAM) validate system examples/invalid/systems/tla-violation --tla-result build/tlc/beta.json; \
+	rc=0; $(MAKE) tla-system SYSTEM=examples/systems/beta > build/tla-system-beta.out 2>&1 || rc=$$?; \
+	if [ $$rc -ne 0 ] && grep -q 'has no tla.specification' build/tla-system-beta.out; then echo "ok   beta: refused, no composition"; \
+	else echo "FAIL beta: expected 'has no tla.specification' (build/tla-system-beta.out)"; fail=1; fi; \
 	exit $$fail
 
 clean:

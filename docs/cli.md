@@ -9,7 +9,7 @@ The schemas are embedded in the binary: a `sam` binary validates against the sch
 ```sh
 sam validate schema FILE [--format text|json]
 sam validate model FILE [--format text|json]
-sam validate system DIR [--system-revision SHA] [--engine-pin SHA] [--format text|json]
+sam validate system DIR [--system-revision SHA] [--engine-pin SHA] [--tla-result FILE] [--format text|json]
 sam system-info DIR
 sam-<system> report DIR [--format text|json]
 sam-<system> query DIR NAME [ID] [--format text|json]
@@ -23,7 +23,7 @@ sam --help
 |---|---|
 | `validate schema` | Structure only: JSON Schema (required fields, types, enums, id and timestamp formats, unknown properties, unknown-versus-known facts) |
 | `validate model` | Structure, then, if the structure is valid, semantics: unique ids, id prefix equals type, relationship endpoints exist and have allowed types, schema version compatibility |
-| `validate system` | A system repository: the manifest `DIR/system.json`, then engine version and pin, referenced paths, the infrastructure model (as `validate model`), the profiles and thresholds, and the system's Prolog source. See [below](#validate-system) |
+| `validate system` | A system repository: the manifest `DIR/system.json`, then engine version and pin, referenced paths, the infrastructure model (as `validate model`), the profiles and thresholds, the system's Prolog source, and a TLC result. See [below](#validate-system) |
 | `system-info` | The paths `make system` needs, for a valid system. See [below](#system-info) |
 | `report` | The checks of the system's selected profile over its model. See [below](#report) |
 | `query` | One named question over the system's model. See [below](#query) |
@@ -98,7 +98,7 @@ In CI: `sam validate model snapshot.json || exit 1` fails the job for any non-ze
 ## validate system
 
 ```sh
-sam validate system DIR [--system-revision SHA] [--engine-pin SHA] [--format text|json]
+sam validate system DIR [--system-revision SHA] [--engine-pin SHA] [--tla-result FILE] [--format text|json]
 ```
 
 DIR is the root of a system repository ([repositories.md](architecture/repositories.md#the-manifest-systemjson)). `sam` runs no git: the revisions are given by the caller, normally `make validate-system` in the engine ([repositories.md](architecture/repositories.md#validating-a-system-repository)).
@@ -107,8 +107,9 @@ DIR is the root of a system repository ([repositories.md](architecture/repositor
 |---|---|
 | `--system-revision SHA` | The system repository commit; recorded in the result |
 | `--engine-pin SHA` | The engine commit the system pins (`git rev-parse HEAD:engine`). The binary must be built from exactly this commit, from an unmodified tree; otherwise the system is invalid |
+| `--tla-result FILE` | The TLC result `make tla-system` wrote ([repositories.md](architecture/repositories.md#model-checking-the-composition)); checked against the manifest and the engine's pinned jar, and recorded in `metadata.tla`. A FILE that cannot be read is exit code 2 |
 
-An error has a **file** (relative to DIR), a **path** (JSON pointer into that file) and a **message**. Errors of the manifest are on `system.json`, errors of the model on its file, with the same paths as `validate model`.
+An error has a **file** (relative to DIR), a **path** (JSON pointer into that file) and a **message**. Errors of the manifest are on `system.json`, errors of the model on its file, with the same paths as `validate model`. Errors of a TLC result are on FILE as given.
 
 ```text
 examples/invalid/systems/bad-engine-version: invalid (system), 1 error(s)
@@ -116,18 +117,18 @@ examples/invalid/systems/bad-engine-version: invalid (system), 1 error(s)
   system beta at unknown, engine 0.1.0 at 639f22047e32f4f454131074e18ea126da529750
 ```
 
-The last line is the metadata: the system and its revision, the engine version and commit (`(modified)` if the engine tree had changes). `unknown` where a value was not given or not known.
+The last line is the metadata: the system and its revision, the engine version and commit (`(modified)` if the engine tree had changes), and with `--tla-result` the TLC version and outcome (`, TLC 2.19 passed`). `unknown` where a value was not given or not known.
 
 With `--format json`, one line:
 
 ```json
-{"valid":true,"command":"system","dir":"..","metadata":{"system_id":"beta","system_revision":"3b5e…","engine_version":"0.1.0","engine_commit":"178c…","engine_dirty":false,"engine_pin":"178c…","manifest_schema_version":"1","model_schema_version":"1.0","profile":null},"errors":[]}
+{"valid":true,"command":"system","dir":"..","metadata":{"system_id":"beta","system_revision":"3b5e…","engine_version":"0.1.0","engine_commit":"178c…","engine_dirty":false,"engine_pin":"178c…","manifest_schema_version":"1","model_schema_version":"1.0","profile":null,"tla":null},"errors":[]}
 ```
 
 | Key | Type | Meaning |
 |---|---|---|
 | `valid`, `command`, `dir` | boolean, `"system"`, string | As for the other commands; `dir` is DIR as given |
-| `metadata` | object | `system_id`, `system_revision`, `engine_version`, `engine_commit`, `engine_dirty` (boolean), `engine_pin`, `manifest_schema_version`, `model_schema_version`, `profile`. Strings or `null` where unknown (a manifest that is not structurally valid gives `null` for its fields) |
+| `metadata` | object | `system_id`, `system_revision`, `engine_version`, `engine_commit`, `engine_dirty` (boolean), `engine_pin`, `manifest_schema_version`, `model_schema_version`, `profile`, `tla` (the TLC result: `tlc_version`, `jar_sha256`, `specification`, `configuration`, `outcome`). Strings or `null` where unknown (a manifest that is not structurally valid gives `null` for its fields) |
 | `errors` | array | Objects with `file`, `path` and `message` (strings), in report order |
 
 `examples/systems/` holds four valid systems, `examples/invalid/systems/` one broken system per defect:
@@ -135,6 +136,9 @@ With `--format json`, one line:
 - undefined profile, unknown check, looser threshold
 - unknown manifest field, malformed manifest, no manifest
 - Prolog that redefines an engine predicate, asserts, includes outside its directory or in a cycle, or defines a hook with the wrong arity
+- `tla-violation`: valid, but its composition does not hold; with its TLC result (`make tla-system-test`) it is invalid
+
+`examples/tlc/alpha.json` is a TLC result of alpha, `examples/invalid/tlc/` holds one broken result per defect: violation, other jar, other specification, unknown field.
 
 ## system-info
 
