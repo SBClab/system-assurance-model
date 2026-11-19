@@ -37,7 +37,7 @@ GNU Prolog is the implementation basis. No Python.
   java -cp ext/tla2tools.jar tlc2.TLC -config tla/<Spec>.cfg tla/<Spec>.tla
   ```
 
-  From a system repository the jar is `engine/ext/tla2tools.jar`. The vendored jar is TLC 2.19 (8 August 2024, rev `5a47802`), pinned by checksum (SHA-256 `7a081106cccc86a6f739bfc1f79c0240758b08fd863b3ee9cb5634f958da73f6`). Update both values whenever the jar is replaced, and record the checker version in validation results (#9). Verified with OpenJDK 27; the CI image `prolog-utilities` still has no Java.
+  `make tla-check` runs the engine's own models (`tla/modules/ObserverProtocol.tla`, [docs/formal/observer-protocol.md](formal/observer-protocol.md)); `JAVA=...` selects the runtime. From a system repository the jar is `engine/ext/tla2tools.jar`. The vendored jar is TLC 2.19 (8 August 2024, rev `5a47802`), pinned by checksum (SHA-256 `7a081106cccc86a6f739bfc1f79c0240758b08fd863b3ee9cb5634f958da73f6`). Update both values whenever the jar is replaced, and record the checker version in validation results (#9). Verified with OpenJDK 27; the CI image `prolog-utilities` still has no Java.
 - No runtime dependency on Prometheus, Kubernetes or a specific infrastructure provider; those are optional adapters. There is no package manager: dependencies are vendored under `prolog/libraries/` or provided by the image.
 
 ## Test and lint

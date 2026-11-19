@@ -7,6 +7,8 @@ sam-collect [--host-id host:NAME] [--telemetry [--interval SECONDS]] [--capture 
 sam-collect --version | --help
 ```
 
+Running it unattended on observed hosts, with the privileges SMART needs, is specified in [../security/remote-observer.md](../security/remote-observer.md); do not deploy it that way before #18 is done.
+
 It prints one snapshot (JSON) on standard output and notes about failed commands on standard error. Build it with `make collect` (see [development.md](../development.md)); it is a native binary compiled with `gplc`, with the schema and validator of the engine linked in.
 
 | Option | Meaning |

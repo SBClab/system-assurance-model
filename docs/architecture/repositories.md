@@ -12,7 +12,7 @@ The generic engine and the systems it models live in **separate repositories** (
 
 ## Naming
 
-System repositories are named `sam-<system>` (for example `sam-test1`, `sam-production-europe`).
+System repositories are named `sam-<system>` (for example `sam-test1`, `sam-production-europe`). The observations that hosts push live in a separate repository, `sam-<system>-observations` (see below).
 
 ## Expected system repository layout
 
@@ -25,10 +25,29 @@ sam-<system>/
 ├── prolog/              # facts/, policies/, load.pl
 ├── tla/                 # System.tla, System.cfg, scenarios/
 ├── validation/          # profiles and thresholds
+├── observers/
+│   └── allowed_signers  # host id → public signing key of its observer
 └── observations/        # selected, sanitized snapshots only
 ```
 
 The manifest format and loading rules are defined by #9. They are not implemented yet.
+
+## Observations repository
+
+Observed hosts push their snapshots themselves ([remote-observer.md](../security/remote-observer.md), #8) to `sam-<system>-observations`, never to `sam-<system>`: the system repository contains Prolog policies and TLA+ specifications, which the engine executes, so a credential held by an observed host must not be able to write there.
+
+```text
+sam-<system>-observations/
+  branch obs/<host label>, one per host, no force-push, no deletion:
+  └── observations/<host label>/
+      ├── snapshot.json    # the canonical snapshot
+      └── commit.json      # the commit record, schemas/observation-commit.schema.json
+```
+
+- Each host has its own token (write access to this repository only) and its own signing key.
+- The engine accepts a branch head only if it is signed by the key that `observers/allowed_signers` in the system repository lists for that host, writes only that host's directory, and is newer and fresh enough ([observer-protocol.md](../formal/observer-protocol.md)).
+- Access to this repository is restricted like the system's: the snapshots contain serial numbers, addresses and host names.
+- High-frequency telemetry does not belong here either; the observation rate is bounded by the timer.
 
 ## Engine pinning
 

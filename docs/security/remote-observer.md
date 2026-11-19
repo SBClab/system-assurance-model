@@ -1,0 +1,232 @@
+# Remote observer
+
+How hardware inventory and telemetry get from an observed host into the assurance engine (issue #8). This is the specification. The implementation and the deployment follow in #18. Threats and their mitigations: [observer-threat-model.md](observer-threat-model.md). Formal model: [../formal/observer-protocol.md](../formal/observer-protocol.md).
+
+## Push, not pull
+
+The observer is not a service anybody calls. Nothing connects to the observed host for it: no ssh, no listening port, no socket. It runs on the host on a timer, runs its fixed set of operations, and **pushes** the result with `git` over HTTPS to the observations repository of the system. The engine later reads that repository.
+
+```text
+observed host                                          git server (Forgejo)         analyst / CI
+┌──────────────────────────────────────────────┐      ┌─────────────────────┐      ┌──────────────┐
+│ timer                                        │      │ sam-<system>-       │      │ sam (engine) │
+│   │                                          │      │   observations      │      │              │
+│   ▼                                          │      │                     │      │ checks sig,  │
+│ sam-observe ──spool──▶ sam-publish ──HTTPS───┼─────▶│ obs/<host-a>        │─────▶│ path, seq,   │
+│ hardware access        network + credential  │ push │ obs/<host-b>  ...   │ read │ freshness    │
+│ no network             no hardware access    │ only │ (no force-push)     │      │              │
+└──────────────────────────────────────────────┘      └─────────────────────┘      └──────────────┘
+                                                        sam-<system>: allowed_signers ──┘
+```
+
+The protocol therefore is: the finite operation set run on the host, plus the **commit contract**, which says what a host may write where, signed by whom, and when the engine accepts it.
+
+## Two units
+
+One process holding both raw disk access and a network credential is the largest single risk. The observer is split in two, each with a dedicated system user:
+
+| Unit | Has | Has not | Does |
+|---|---|---|---|
+| `sam-observe` | read access to the disk devices, `CAP_SYS_RAWIO` (SMART pass-through) | network, the push credential, the signing key | runs `sam-collect --telemetry`, writes one snapshot into its spool directory |
+| `sam-publish` | network to the git server only, the push credential, the host signing key | device access, capabilities | reads the spool, writes the commit record, signs and pushes one commit |
+
+`sam-publish` starts only after `sam-observe` succeeded. A compromised `sam-observe` cannot reach the network; a compromised `sam-publish` cannot read disks. Neither unit has a writable copy of its own binary or configuration (all root-owned, read-only).
+
+## Operation set
+
+Finite, compiled into the binary, the same on every host. Nothing on the host or in the repository can add an operation, a binary or an argument. Each operation is a fixed group of entries of the platform allowlist (`collector_<p>_command/3`, `collector_<p>_telemetry_command/2`, `collectors/common/collector.pl`):
+
+| Operation | Linux | FreeBSD | Privilege |
+|---|---|---|---|
+| `get_os_information` | `platform`, `date`, `hostname`, `uname`, `os_release` | `platform`, `date`, `hostname`, `uname`, `os_version` | none |
+| `get_inventory` | `cpu`, `memory`, `board`, `devicetree`, `pci`, `vram`, `modules`, `nics`, `addrs`, `nic_speed`, `nic_wireless`, `nixos_container` | `sysctl`, `board`, `pci`, `modules`, `nics`, `jails` | none |
+| `get_disk_inventory` | `disks`, `mounts`, `df` | `disks`, `mounts`, `df` | none |
+| `get_zfs_status` | `zpool` | `zpool` | none |
+| `get_cpu_telemetry` | `loadavg`, `uptime`, `temps` | `uptime_load`, `temps` | none |
+| `get_memory_telemetry` | `memory` (defined; no telemetry metric yet) | none yet | none |
+| `get_disk_statistics` | `diskstats` | `iostat` | none |
+| `get_network_statistics` | `netdev` | `netstat` | none |
+| `get_smart_health` | `smart_scan`, `smart_<device>` | `smart_scan`, `smart_<device>` | disk device read, `CAP_SYS_RAWIO` |
+
+`get_disk_statistics` carries the disk I/O counters of #7 (`disk_read_bytes`, `disk_write_bytes`, `disk_io_busy_ms`), separate from the SMART health data.
+
+macOS (`collectors/darwin`) is a development platform. It is not deployed as an observer.
+
+### Excluded operations
+
+These are not part of the set and must not be added without a new security review:
+
+- Container listing through `docker ps` and `podman ps`: needs the docker socket, which is equivalent to root. The current allowlists still have them (`collector_linux.pl`, `collector_freebsd.pl`); #18 removes them. Jails (`jls`) and `nixos-container list` need no privilege and stay.
+- Anything that changes state: SMART self-tests and settings (`smartctl -t`, `-s`, `-o`, `-S`, `-X`, `--set`), `zpool scrub`, `zpool clear`, `ip link set`, `ifconfig <if> <change>`, `sysctl name=value`, module loading, any mount.
+- Anything that reads secrets or user data: `dmidecode` (raw `/dev/mem`), `/etc/shadow`, home directories, process environments, logs.
+- Running a shell, an interpreter, or any path or argument that comes from input.
+
+## Binaries, arguments and paths
+
+**Arguments are constants.** Every command line is a compile-time constant. The one exception is SMART per device: `smartctl --json -a -d <type> /dev/<device>`, where device and type come from `smartctl --scan --json`. They must pass `collector_safe_word` (`collectors/common/collector_smart.pl`: letters, digits, `_` and `,`, no leading `-`); #18 adds: the device node must exist under `/dev` and the type must be in a fixed set.
+
+**Binaries by absolute path.** No `PATH` lookup. Each platform has a table name → absolute path, fixed at build time; on NixOS the derivation embeds the store paths. Binaries (all read-only uses): `uname`, `date`, `lscpu`, `lspci`, `lsblk`, `ip`, `lsmod`, `df`, `zpool`, `nixos-container`, `smartctl`, `timeout` (Linux); `uname`, `date`, `freebsd-version`, `sysctl`, `kenv`, `pciconf`, `geom`, `ifconfig`, `kldstat`, `mount`, `df`, `zpool`, `jls`, `netstat`, `iostat`, `smartctl`, `timeout` (FreeBSD).
+
+**No shell.** Today the runner (`collectors/common/collector_run.pl`) passes each line to `/bin/sh -c` through `popen/3`. The lines are constants, so nothing from input reaches the shell, but the shell is unnecessary attack surface and resolves names through `PATH`. #18 executes argument vectors directly. If GNU Prolog offers no way to do that, the lines stay constants with absolute paths and a fixed environment.
+
+**Files are read directly, from an allowlist.** `cat`, `grep`, `tr` and `ls` of `/proc` and `/sys` are replaced by reads in Prolog. The observer reads only these paths (Linux; FreeBSD reads no files directly):
+
+```text
+/etc/os-release  /usr/lib/os-release
+/proc/meminfo  /proc/mounts  /proc/loadavg  /proc/uptime  /proc/net/dev  /proc/diskstats
+/proc/device-tree/model
+/sys/class/dmi/id/{board_vendor,board_name,board_serial,board_version,sys_vendor,product_name}
+/sys/class/drm/card*/device/mem_info_vram_total
+/sys/class/net/*/speed  /sys/class/net/*/wireless
+/sys/class/thermal/thermal_zone*/{type,temp}  /sys/class/hwmon/hwmon*/{name,temp*_input}
+```
+
+Device nodes are opened only by `smartctl`. `board_serial` is readable by root only; the observer gets no `CAP_DAC_READ_SEARCH`, so the serial number is reported as unknown.
+
+**Fixed environment.** Every command runs with `LC_ALL=C`, a fixed `PATH` (for programs the binaries themselves start), and nothing else inherited. The locale matters for correctness too: parsers expect the C locale output.
+
+## Limits, timeouts and errors
+
+| Limit | Value | On violation |
+|---|---|---|
+| One command | 30 s (`smartctl`: 60 s), then `SIGKILL` after 5 s | status `timeout`, no data from it |
+| Output of one command | 4 MiB | status `oversize`, no data from it |
+| One string in the snapshot | 4096 bytes, control characters removed | truncated |
+| Whole `sam-observe` run | 300 s (`RuntimeMaxSec`) | unit killed, nothing spooled |
+| Snapshot file | 16 MiB | engine rejects the commit |
+| Commit record | 64 KiB | engine rejects the commit |
+
+- A failed operation (error, timeout, oversize, not installed, unparsable) has its status in the commit record. Its data is absent, never partial; the snapshot is still published, with `complete: false` if a required command failed (`sam-collect` exit code 1). Missing data is a finding; silence is not an option.
+- A fatal error (`sam-collect` exit code 2: no platform, time or host identity) spools nothing and is logged. The next timer run tries again.
+- `df` reads local file systems only (`df -l`): a hung network mount must not block the run. A command in uninterruptible sleep (a dying disk) cannot be killed; `RuntimeMaxSec` ends the unit, and the next run starts fresh.
+- A failed push keeps the snapshot in the spool. A newer snapshot replaces it: the spool holds one snapshot, so an unreachable server costs history, never disk space. The engine sees the gap in `seq`.
+
+## Concurrency
+
+- One `sam-observe` run per host at a time: a systemd oneshot service is not started again while it runs; FreeBSD uses `lockf -t 0`.
+- `sam-publish` runs after `sam-observe` and never in parallel with itself.
+- Each host writes only its own branch, so hosts never contend. A rejected push (not fast-forward) is logged and stops the run; the publisher never fetches, merges or forces.
+
+## The commit contract
+
+Repository: `sam-<system>-observations`, separate from the system repository `sam-<system>` (which contains Prolog policies, i.e. code the engine runs: a host credential must never be able to write there). One branch per host, `obs/<host label>`; branch protection forbids force-push and deletion.
+
+Each commit writes exactly two files:
+
+```text
+observations/<host label>/snapshot.json   the canonical snapshot (schemas/infrastructure.schema.json)
+observations/<host label>/commit.json     the commit record (schemas/observation-commit.schema.json)
+```
+
+Example record: [../../examples/observation-commit.json](../../examples/observation-commit.json). The commit message is fixed text plus host id and `seq`, never collected strings. The commit is signed with the host's key (`gpg.format=ssh`; `ssh-keygen` signs, no ssh connection is made).
+
+The engine accepts the head commit of `obs/<host>` only if all hold, and reports a finding otherwise:
+
+1. it changes only the two files under `observations/<host>/`, and `host_id` matches;
+2. its signature verifies against the key of `<host>` in `allowed_signers`, which lives in the **system repository** (written by its maintainers, not by hosts);
+3. it is a fast-forward of the last accepted commit, `seq` is greater and `generated_at` not older than the last accepted;
+4. `generated_at` is not in the future (beyond the clock skew tolerance of the validation profile) and not older than the profile's maximum age;
+5. both files validate against their schemas and are within the size limits; `snapshot.sha256` and `bytes` match.
+
+A host that stops publishing becomes stale: "no fresh observation" is itself a finding.
+
+## Git hardening (sam-publish)
+
+git reads configuration from `/etc/gitconfig`, `~/.gitconfig`, the repository, includes and the environment, and several settings run programs or weaken TLS. The publisher therefore controls all of it:
+
+- **Push only.** A bare repository; the commit is built with plumbing (`hash-object -w`, `mktree`, `commit-tree`, `update-ref`) and sent with `push`. No clone, no fetch, no checkout, no working tree: nothing the server sends is checked out, and no filters, hooks or submodules run. The parent is the locally recorded last commit.
+- **Environment.** Empty, plus `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `HOME=/nonexistent`, `LC_ALL=C`.
+- **Forced settings** (command-line `-c`, which take precedence over every file): `http.sslVerify=true`, `http.sslCAInfo=<shipped CA>`, `http.pinnedPubkey=sha256//<key>`, `protocol.allow=never`, `protocol.https.allow=always`, `http.followRedirects=false`, `http.proxy=`, `credential.helper=`, `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `transfer.fsckObjects=true`, `gpg.format=ssh`, `commit.gpgSign=true`.
+- **Repository URL, CA and pin are compiled in** (generated `observer_config_data.pl`, like `src/sam_schema_data.pl`). Only `https://` URLs are accepted. They cannot be changed on the host without replacing the binary.
+- **Credential.** A Forgejo token with write access to the observations repository only, one per host. It is passed through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0` (`http.extraHeader`), never on the command line, where every local user can read it. On systemd it comes from `LoadCredential=`. The signing key is handled the same way.
+
+## Deployment
+
+### Debian and NixOS (systemd)
+
+Draft of the units; #18 finalizes them and gates them on the score of `systemd-analyze security`.
+
+```ini
+# sam-observe.service
+[Unit]
+OnSuccess=sam-publish.service
+
+[Service]
+Type=oneshot
+User=sam-observe
+ExecStart=/usr/libexec/sam/sam-observe
+StateDirectory=sam/spool
+UMask=0077
+RuntimeMaxSec=300
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+DevicePolicy=closed
+DeviceAllow=block-sd r
+DeviceAllow=block-blkext r
+DeviceAllow=char-nvme r
+AmbientCapabilities=CAP_SYS_RAWIO
+CapabilityBoundingSet=CAP_SYS_RAWIO
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+Nice=19
+IOSchedulingClass=idle
+MemoryMax=256M
+TasksMax=16
+```
+
+```ini
+# sam-publish.service
+[Service]
+Type=oneshot
+User=sam-publish
+ExecStart=/usr/libexec/sam/sam-publish
+StateDirectory=sam/repo
+ReadOnlyPaths=/var/lib/sam/spool
+LoadCredential=token:/etc/sam/token
+LoadCredential=signing-key:/etc/sam/signing-key
+PrivateDevices=yes
+CapabilityBoundingSet=
+IPAddressDeny=any
+IPAddressAllow=<address of the git server>
+RestrictAddressFamilies=AF_INET AF_INET6
+# plus the protection settings of sam-observe from NoNewPrivileges= on
+```
+
+```ini
+# sam-observe.timer
+[Timer]
+OnCalendar=*:0/5
+RandomizedDelaySec=60
+Persistent=true
+```
+
+To verify in #18: whether NVMe SMART needs `CAP_SYS_ADMIN` (the NVMe admin pass-through ioctl), whether GNU Prolog binaries run under `MemoryDenyWriteExecute=yes`, and the exact `DeviceAllow` classes. The units use no group membership: the `disk` group (raw write to every disk) and the `docker` group are both root-equivalent on Debian.
+
+On NixOS the same units come from a NixOS module; the binary is built by a derivation that embeds the store paths of its tools and the repository configuration.
+
+### FreeBSD
+
+Two `rc.d`/`periodic` jobs under the users `sam_observe` and `sam_publish`, serialized with `lockf -t 0`. `devfs.rules` gives the group `sam_observe` read access to the disk nodes (`ada*`, `da*`, `nvme*`); the `operator` group is not used, since it can read every disk and more. FreeBSD has no equivalent of the systemd sandbox: no network namespace keeps `sam-observe` offline (a `pf` rule by user can), and GNU Prolog cannot use Capsicum. The isolation on FreeBSD is weaker, and the threat model says so.
+
+## Assumptions and limits
+
+- The kernel, `smartctl`, the other utilities, `git`, `libcurl`, the TLS library and the firmware are trusted to do what their documentation says. **The protocol model and its verification do not prove that OS utilities or hardware firmware are free of side effects.** Reading SMART data can wake disks; some USB bridges misbehave on pass-through; reading PCI configuration space has hung buggy hardware.
+- Host keys are secret and one per host. A compromised host can still lie about itself: the design limits the damage to its own branch.
+- The host clock is roughly right. The engine rejects future-dated snapshots and flags skew; it cannot detect a clock that is consistently slow within the tolerance.
+- Collected data (serial numbers, MAC and IP addresses, mount points, host names) is confidential. Access to the observations repository must be restricted accordingly.

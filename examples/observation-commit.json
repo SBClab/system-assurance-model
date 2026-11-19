@@ -1,0 +1,25 @@
+{
+  "contract_version": "1",
+  "host_id": "host:node1",
+  "seq": 42,
+  "generated_at": "2026-11-19T12:00:00Z",
+  "published_at": "2026-11-19T12:00:03Z",
+  "observer": { "name": "sam-collect", "version": "0.0.0" },
+  "operations": [
+    { "operation": "get_os_information", "status": "ok" },
+    { "operation": "get_inventory", "status": "ok" },
+    { "operation": "get_disk_inventory", "status": "ok" },
+    { "operation": "get_zfs_status", "status": "not_found" },
+    { "operation": "get_cpu_telemetry", "status": "ok" },
+    { "operation": "get_disk_statistics", "status": "ok" },
+    { "operation": "get_network_statistics", "status": "ok" },
+    { "operation": "get_smart_health", "status": "timeout" }
+  ],
+  "snapshot": {
+    "path": "observations/node1/snapshot.json",
+    "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "bytes": 48213,
+    "schema_version": "1.1"
+  },
+  "complete": true
+}

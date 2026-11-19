@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://code.sbclab.net/SBC/system-assurance-model/schemas/observation-commit.schema.json",
+  "title": "Observation commit record",
+  "description": "The record observations/<host>/commit.json that sam-publish writes with every commit to branch obs/<host> of a sam-<system>-observations repository (issue #8, docs/security/remote-observer.md). Checks this schema cannot express (the commit is signed by the host's key, the path names the branch's host, seq and generated_at increase, size limits, freshness) are made by the engine.",
+  "type": "object",
+  "required": ["contract_version", "host_id", "seq", "generated_at", "published_at", "observer", "operations", "snapshot", "complete"],
+  "additionalProperties": false,
+  "properties": {
+    "contract_version": {
+      "description": "Version of this contract. Incompatible changes increase it.",
+      "const": "1"
+    },
+    "host_id": {
+      "description": "Entity id of the observed host; its label is the directory and the branch name.",
+      "type": "string",
+      "pattern": "^host:[a-z0-9][a-z0-9._-]*$"
+    },
+    "seq": {
+      "description": "Per-host sequence number, 1 for the first commit, increased by 1 with every commit.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "generated_at": { "$ref": "#/$defs/timestamp", "description": "generated_at of the snapshot (host clock)." },
+    "published_at": { "$ref": "#/$defs/timestamp", "description": "When sam-publish made the commit (host clock)." },
+    "observer": {
+      "type": "object",
+      "required": ["name", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "const": "sam-collect" },
+        "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" }
+      }
+    },
+    "operations": {
+      "description": "The operations the observer ran, with their outcome. Only names of the compiled-in set occur.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["operation", "status"],
+        "additionalProperties": false,
+        "properties": {
+          "operation": { "$ref": "#/$defs/operation" },
+          "status": { "enum": ["ok", "failed", "not_found", "unparsable", "timeout", "oversize"] }
+        }
+      }
+    },
+    "snapshot": {
+      "type": "object",
+      "required": ["path", "sha256", "bytes", "schema_version"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Path of the snapshot in the repository; the directory is the host label.",
+          "type": "string",
+          "pattern": "^observations/[a-z0-9][a-z0-9._-]*/snapshot\\.json$"
+        },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "bytes": { "type": "integer", "minimum": 1 },
+        "schema_version": { "type": "string", "pattern": "^1\\.[0-9]+$" }
+      }
+    },
+    "complete": {
+      "description": "true if every required operation succeeded (sam-collect exit code 0), false if the snapshot is incomplete (exit code 1).",
+      "type": "boolean"
+    }
+  },
+  "$defs": {
+    "timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "operation": {
+      "description": "The finite operation set of docs/security/remote-observer.md.",
+      "enum": [
+        "get_os_information",
+        "get_inventory",
+        "get_disk_inventory",
+        "get_zfs_status",
+        "get_cpu_telemetry",
+        "get_memory_telemetry",
+        "get_disk_statistics",
+        "get_network_statistics",
+        "get_smart_health"
+      ]
+    }
+  }
+}

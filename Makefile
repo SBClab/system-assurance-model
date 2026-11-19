@@ -8,6 +8,7 @@
 #   make collect    build build/sam-collect (the hardware inventory collector)
 #   make collect-test  build both and test sam-collect: fixture replay, this machine
 #   make embed      regenerate src/sam_schema_data.pl after a schema change
+#   make tla-check  model-check the TLA+ specs with TLC (needs Java; not in the CI image)
 #   make docker-check | docker-sam | docker-sam-test | docker-collect | docker-collect-test | docker-embed
 #                   the same inside the prolog-utilities image; the binaries get the
 #                   suffix -docker (build/sam-docker, build/check-docker, ...) so they
@@ -21,6 +22,7 @@
 PLLIB  ?= /home/user/lib/gprolog
 IMAGE  ?= ghcr.io/codiepp/prolog-utilities:latest
 GPLC   ?= gplc
+JAVA   ?= java
 SUFFIX ?=
 
 LIBS = $(PLLIB)/libpltoolbox-$$(uname -s).a $(PLLIB)/libplregexp-$$(uname -s).a
@@ -28,7 +30,7 @@ LIBS = $(PLLIB)/libpltoolbox-$$(uname -s).a $(PLLIB)/libplregexp-$$(uname -s).a
 SAM = build/sam$(SUFFIX)
 COLLECT = build/sam-collect$(SUFFIX)
 
-.PHONY: all sam sam-test collect collect-test check embed clean docker-check docker-sam docker-sam-test docker-collect docker-collect-test docker-embed
+.PHONY: all sam sam-test collect collect-test check embed tla-check clean docker-check docker-sam docker-sam-test docker-collect docker-collect-test docker-embed
 
 all: sam
 
@@ -108,6 +110,23 @@ embed:
 	$(GPLC) -o build/embed_schema$(SUFFIX) scripts/embed_schema.pl
 	build/embed_schema$(SUFFIX) > src/sam_schema_data.pl.new
 	mv src/sam_schema_data.pl.new src/sam_schema_data.pl
+
+# TLC on tla/modules/ObserverProtocol.tla (issue #8, docs/formal/observer-protocol.md):
+# the model must pass; the negative model (engine without signer check) must violate
+# Authenticity, which shows the invariant is not vacuous. -deadlock: the bounded
+# model ends in states without successors, which is not an error here.
+TLC = $(JAVA) -XX:+UseParallelGC -cp ext/tla2tools.jar tlc2.TLC -deadlock -workers auto -metadir build/tlc
+
+tla-check:
+	@mkdir -p build/tlc; fail=0; \
+	if $(TLC) -config tla/modules/ObserverProtocol.cfg tla/modules/ObserverProtocol.tla > build/tlc/observer.out 2>&1; \
+	then echo "ok   ObserverProtocol: no invariant violated"; \
+	else echo "FAIL ObserverProtocol (build/tlc/observer.out)"; fail=1; fi; \
+	$(TLC) -config tla/modules/ObserverProtocolNoSigner.cfg tla/modules/ObserverProtocol.tla > build/tlc/observer-nosigner.out 2>&1 || true; \
+	if grep -q 'Invariant Authenticity is violated' build/tlc/observer-nosigner.out; \
+	then echo "ok   ObserverProtocolNoSigner: Authenticity violated as expected"; \
+	else echo "FAIL ObserverProtocolNoSigner: expected an Authenticity violation (build/tlc/observer-nosigner.out)"; fail=1; fi; \
+	exit $$fail
 
 clean:
 	rm -rf build
