@@ -26,3 +26,34 @@ jobs:
         run: make collect-test
         env:
           PLLIB: /home/user/lib/gprolog
+
+  # TLC model checks (make tla-check). Image built from tla/Dockerfile (tla/ci-image.sh).
+  tla:
+    runs-on: nixos-amd64
+    container:
+      image: code.sbclab.net/sbc/tla-ci:1
+      credentials:
+        username: ${{ secrets.REGISTRY_USER }}
+        password: ${{ secrets.PAT }}
+    timeout-minutes: 30
+    steps:
+      - uses: https://code.sbclab.net/actions/forgejo_checkout@v4
+        with:
+          lfs: false
+          token: ${{ secrets.PAT }}
+      # git-lfs 3.3.0 sends the checkout's extraheader AND the batch-supplied Authorization
+      # on the object download; Forgejo answers 400. Authenticate through a credential helper only.
+      - name: Fetch LFS objects
+        env:
+          PAT: ${{ secrets.PAT }}
+        run: |
+          git config --unset-all http.https://code.sbclab.net/.extraheader || true
+          git config credential.helper '!f() { echo username=x-access-token; echo "password=$PAT"; }; f'
+          git lfs pull
+      - name: TLC jar is real (not an LFS pointer)
+        run: |
+          if head -c 100 ext/tla2tools.jar | grep -q 'git-lfs'; then
+            echo "ext/tla2tools.jar is an LFS pointer: LFS checkout failed"; exit 1
+          fi
+          java -version
+      - run: make tla-check

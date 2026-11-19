@@ -13,7 +13,7 @@
 #   make validate-system SYSTEM=<dir> [FORMAT=json]
 #                   validate a system repository with its revisions and engine pin
 #                   (what a system's CI runs: make -C engine validate-system SYSTEM=..)
-#   make tla-check  model-check the TLA+ specs with TLC (needs Java; not in the CI image)
+#   make tla-check  model-check the TLA+ specs with TLC (needs Java; runs in the CI image 'code.sbclab.net/SBC/tla-ci')
 #   make docker-check | docker-sam | docker-sam-test | docker-collect | docker-collect-test | docker-embed
 #                   the same inside the prolog-utilities image; the binaries get the
 #                   suffix -docker (build/sam-docker, build/check-docker, ...) so they
