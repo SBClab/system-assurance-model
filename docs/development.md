@@ -109,6 +109,18 @@ make build-data && gplc -o build/sam-collect scripts/collect_main.pl src/*.pl pr
 build/sam-collect > snapshot.json && build/sam validate model snapshot.json
 ```
 
+An observer for one host embeds its configuration (issue #18, [security/remote-observer.md](security/remote-observer.md#git-hardening-sam-publish)):
+
+```sh
+make collect OBSERVER_HOST_ID=host:node-01 \
+  OBSERVER_URL=https://code.example.org/SBC/sam-mysystem-observations.git \
+  OBSERVER_PIN=sha256//<base64 of the server key> OBSERVER_CA=path/to/ca.pem \
+  [OBSERVER_BINARIES='uname=/nix/store/.../bin/uname ...']
+build/sam-collect --version     # shows the embedded configuration
+```
+
+`scripts/embed_observer_config.pl` validates the values (an invalid one fails the build) and writes `build/observer_config_data.pl`, which only this build links. Without `OBSERVER_URL` the binary is unconfigured, the normal development build. The pin is the SHA-256 of the server's public key in base64, e.g. `openssl s_client -connect HOST:443 -servername HOST < /dev/null | openssl x509 -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64`.
+
 It links the same schema and validator as `sam`, so a binary needs nothing but the system's own tools at run time. One binary per platform: build it on (or for) every operating system and architecture you collect on. `make collect-test` checks the result; run it after building on a new platform (FreeBSD, Linux on arm64, riscv64 or armv7, macOS).
 
 Build requirements per platform: GNU Prolog 1.5 or later (`gplc`), the C compiler it uses (`gcc` or `cc`; `gplc` compiles `collectors/native/collector_spawn.c` with it) and the two libraries. Debian 13 and Ubuntu 24.04 have no GNU Prolog package for arm64 and riscv64 and an old one for amd64; build it from the source tarball as `ci/install-deps.sh` of prolog-utilities does. On 32-bit ARM, GNU Prolog 1.5.0 does not build in a Debian 13 container (`gplc` crashes in `Fd2C`); see the status in [collectors/linux.md](collectors/linux.md).

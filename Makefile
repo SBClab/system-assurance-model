@@ -9,6 +9,8 @@
 #                   build build/sam-<system_id>: the engine linked with the system's Prolog
 #   make system-test  build the example systems gamma and delta and test their binaries
 #   make collect    build build/sam-collect (the hardware inventory collector)
+#   make collect OBSERVER_URL=https://... OBSERVER_HOST_ID=host:NAME OBSERVER_PIN=sha256//... OBSERVER_CA=<pem> [OBSERVER_BINARIES='name=/path ...']
+#                   the same for one observer host, with its configuration embedded
 #   make collect-test  build both and test sam-collect: fixture replay, this machine
 #   make embed      regenerate src/sam_schema_data.pl after a schema change
 #   make build-data write build/sam_build_data.pl: the engine commit and whether the tree
@@ -73,8 +75,23 @@ build-data:
 sam: build-data
 	$(GPLC) -o $(SAM) scripts/sam_main.pl $(ENGINE) $(BUILD_DATA) $(LIBS)
 
+# The observer configuration (collectors/common/observer_config.pl): with OBSERVER_URL
+# set, scripts/embed_observer_config.pl validates the values and the binary embeds them;
+# without it the binary is unconfigured (a development build). The data file is
+# written and linked in the same run only, so no other host's configuration is reused.
+OBSERVER_DATA = build/observer_config_data.pl
+
 collect: build-data
-	$(GPLC) -o $(COLLECT) scripts/collect_main.pl $(ENGINE) $(BUILD_DATA) collectors/*/*.pl $(NATIVE_C) $(LIBS)
+	@rm -f $(OBSERVER_DATA); cfg=; \
+	if [ -n "$(OBSERVER_URL)" ]; then \
+	  $(GPLC) -o build/embed_observer_config$(SUFFIX) scripts/embed_observer_config.pl collectors/common/observer_config.pl && \
+	  build/embed_observer_config$(SUFFIX) --host-id "$(OBSERVER_HOST_ID)" --url "$(OBSERVER_URL)" \
+	    --pin "$(OBSERVER_PIN)" --ca "$(OBSERVER_CA)" --binaries "$(OBSERVER_BINARIES)" > $(OBSERVER_DATA).new && \
+	  mv $(OBSERVER_DATA).new $(OBSERVER_DATA) || { rm -f $(OBSERVER_DATA).new; exit 2; }; \
+	  cfg=$(OBSERVER_DATA); echo "observer configuration: $(OBSERVER_HOST_ID), $(OBSERVER_URL)"; \
+	fi; \
+	echo "$(GPLC) -o $(COLLECT) scripts/collect_main.pl $(ENGINE) $(BUILD_DATA) $$cfg collectors/*/*.pl $(NATIVE_C) $(LIBS)"; \
+	$(GPLC) -o $(COLLECT) scripts/collect_main.pl $(ENGINE) $(BUILD_DATA) $$cfg collectors/*/*.pl $(NATIVE_C) $(LIBS)
 
 # The system repository's revision and its engine pin come from git here, so that
 # sam itself runs no programs. A modified system tree (including engine/ not at the
@@ -209,6 +226,19 @@ collect-test: sam collect
 	  expect 0 $(SAM) validate model build/replay.json; \
 	done; \
 	expect 2 $(COLLECT) --interval 0 --telemetry; \
+	obs=build/sam-collect-observer$(SUFFIX); \
+	ocfg="OBSERVER_URL=https://git.example.org/SBC/sam-test-observations.git OBSERVER_HOST_ID=host:observer-test OBSERVER_CA=tests/observer-ca.pem"; \
+	pin=OBSERVER_PIN=sha256//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=; \
+	if $(MAKE) collect COLLECT=$$obs $$ocfg $$pin > build/observer-build.log 2>&1; then echo "ok   build a configured observer"; \
+	else echo "FAIL build a configured observer (build/observer-build.log)"; fail=1; fi; \
+	if $$obs --version | grep -q "^observer: host:observer-test, https://git.example.org"; then echo "ok   --version shows the embedded configuration"; \
+	else echo "FAIL --version of the configured observer"; fail=1; fi; \
+	if $$obs --replay tests/fixtures/linux-minimal 2>/dev/null | grep -q '"id":"host:observer-test"'; then echo "ok   the embedded host id is the default"; \
+	else echo "FAIL the embedded host id is not used"; fail=1; fi; \
+	expect 2 $$obs --host-id host:other --replay tests/fixtures/linux-minimal; \
+	rc=0; $(MAKE) collect COLLECT=build/sam-collect-bad$(SUFFIX) $$ocfg $$pin OBSERVER_URL=http://git.example.org/r.git > build/observer-bad.log 2>&1 || rc=$$?; \
+	if [ $$rc -ne 0 ] && grep -q "only https://" build/observer-bad.log && [ ! -f build/sam-collect-bad$(SUFFIX) ] && [ ! -f build/observer_config_data.pl ]; \
+	then echo "ok   an http:// URL fails the build"; else echo "FAIL an http:// URL did not fail the build"; fail=1; fi; \
 	rm -rf build/collect-capture; \
 	rc=0; $(COLLECT) --capture build/collect-capture > build/real.json 2>build/real.err || rc=$$?; \
 	if [ $$rc -le 1 ]; then echo "ok   [$$rc] collect this machine"; else echo "FAIL [exit $$rc] collect this machine"; cat build/real.err; fail=1; fi; \

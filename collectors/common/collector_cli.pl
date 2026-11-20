@@ -13,6 +13,9 @@
 % format of the parser test fixtures); DIR is the only thing the collector writes.
 % --replay DIR runs no command: it reads the output stored by --capture and produces
 % the snapshot of the host it was captured on (offline analysis, parser tests).
+% A binary built with an observer configuration (make collect OBSERVER_URL=...,
+% collectors/common/observer_config.pl) uses its embedded host id and refuses another
+% --host-id; --version shows the configuration.
 
 % collector_cli(+Args, -ExitCode, -Stderr): the snapshot or help text goes to standard output,
 % written as it is produced (see collector_json.pl).
@@ -27,7 +30,8 @@ collector_cli_error(E, 2, Err) :-
 collector_cli_(['--help'], 0, '') :- !, collector_usage(Usage), write(Usage).
 collector_cli_(['--version'], 0, '') :- !,
     collector_version(V),
-    format('sam-collect ~w~n', [V]).
+    observer_config_text(C),
+    format('sam-collect ~w~n~w~n', [V, C]).
 collector_cli_(Args, Code, Err) :-
     collector_options(Args, Options, Runner), !,
     collector_collect(Options, Runner, Snapshot, Errors),
@@ -44,6 +48,10 @@ collector_options(Args, Options, Runner) :- collector_options_(Args, [], Options
 collector_options_([], O, O, R, R).
 collector_options_(['--host-id', Id|T], O0, O, R0, R) :- !,
     atom_concat('host:', _, Id),
+    (   observer_get(host_id, Embedded), Embedded \== Id
+    ->  collector_fatal('this binary observes ~w (embedded configuration), not ~w', [Embedded, Id])
+    ;   true
+    ),
     collector_options_(T, [host_id(Id)|O0], O, R0, R).
 collector_options_(['--telemetry'|T], O0, O, R0, R) :- !,
     collector_options_(T, [telemetry|O0], O, R0, R).

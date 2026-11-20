@@ -57,7 +57,8 @@ collector_category(Platform, Category, Names) :-
     collector_call(Platform, category, [Category, Names]).
 
 % collector_collect(+Options, +Runner, -Snapshot, -Errors)
-%   Options: host_id(Id) to use a declared host id instead of one derived from the host name.
+%   Options: host_id(Id) to use a declared host id instead of the embedded one
+%   (collectors/common/observer_config.pl) or one derived from the host name.
 %   Errors: error(Name, Line, Required, Kind, Detail) for every command that failed.
 % Throws error(collector_fatal(Message), _) if the platform, the time or the host
 % identity cannot be established, or if the snapshot is not valid.
@@ -71,6 +72,7 @@ collector_collect(Options, Runner, Snapshot, Errors) :-
     ;   collector_fatal('cannot determine the time: date printed ~w', [Now])
     ),
     (   memberchk(host_id(HostId), Options) -> true
+    ;   observer_get(host_id, HostId) -> true      % the binary is configured for one host
     ;   collector_common(Runner, hostname, HostName),
         collector_label(HostName, HL),
         atom_concat('host:', HL, HostId)

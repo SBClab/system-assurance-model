@@ -118,15 +118,17 @@ collector_read_result(codes(Cs), 0, Lines) :- collector_codes_lines(Cs, Lines).
 collector_timeout(smartctl, T) :- !, collector_limit(smartctl_timeout_s, T).
 collector_timeout(_, T) :- collector_limit(timeout_s, T).
 
-% collector_binary_path(+Platform, +Bin, -Path): the first candidate of the platform's
-% table collector_<p>_binary(Bin, Path) that exists. No PATH lookup.
+% collector_binary_path(+Platform, +Bin, -Path): the path embedded in the binary
+% (observer_config.pl), else the first candidate of the platform's table
+% collector_<p>_binary(Bin, Path) that exists. No PATH lookup.
 collector_binary_path(Platform, Bin, Path) :-
-    (   collector_call(Platform, binary, [Bin, Path]), file_exists(Path) -> true
-    ;   collector_nixos_path(Platform, Bin, Path), file_exists(Path)
+    (   observer_get(binary(Bin), Path0) -> Path = Path0, file_exists(Path)   % embedded: no other candidate
+    ;   collector_call(Platform, binary, [Bin, Path]), file_exists(Path) -> true
+    ;   \+ observer_configured, collector_nixos_path(Platform, Bin, Path), file_exists(Path)
     ).
 
-% shortcut: on NixOS the binaries are in the system profile, which root controls;
-% replace by the store paths the derivation embeds (observer_config_data.pl, #18).
+% shortcut: an unconfigured (development) build on NixOS falls back to the system
+% profile, which root controls; a configured observer must embed its binary paths.
 collector_nixos_path(linux, Bin, Path) :-
     collector_call(linux, binary, [Bin, _]), !,
     atom_concat('/run/current-system/sw/bin/', Bin, Path).

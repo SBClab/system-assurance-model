@@ -37,6 +37,7 @@ allowlist ──▶ runner ──▶ parser ──▶ items ──▶ normalizer
 | `collectors/common/collector.pl` | The common logic: detect the platform, run the allowlist, parse, record failures |
 | `collectors/common/collector_run.pl` | Command specs, the file allowlist, limits; runners `real`, `fixture(Dir)`, `capture(Dir)` |
 | `collectors/native/collector_spawn.c` | Runs one program without a shell: absolute path, fixed environment, timeout, output limit (linked through the gplc foreign interface) |
+| `collectors/common/observer_config.pl` | The configuration an observer binary embeds (host id, repository URL, CA, pin, binary paths): validation for `scripts/embed_observer_config.pl`, lookup |
 | `collectors/common/collector_normalize.pl` | Items to entities, relationships and facts; unknown facts and their reasons |
 | `collectors/common/collector_text.pl`, `_posix.pl`, `_bsd.pl` | Text tools; parsers shared by platforms (`uname`, mounts, `df`, `zpool`, NixOS containers; `sysctl` and `ifconfig` for the BSD family) |
 | `collectors/common/collector_json.pl`, `collector_cli.pl` | Streaming JSON output; the command line |
