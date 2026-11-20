@@ -17,6 +17,13 @@ sam --version
 sam --help
 ```
 
+A separate binary, `build/sam-verify` (`make verify`), decides which host observations the engine accepts ([below](#sam-verify)):
+
+```sh
+sam-verify SYSTEM_DIR --repo GITDIR --state FILE [--now TIMESTAMP] [--format text|json] [--no-update]
+sam-verify --version
+```
+
 `report` and `query` run in a system's own binary `build/sam-<system_id>` only (`make system`, [repositories.md](architecture/repositories.md#the-systems-own-binary)): they need the system's Prolog. Plain `sam` answers them with exit code 2.
 
 | Command | Checks |
@@ -166,6 +173,35 @@ examples/systems/delta: 12 finding(s), profile full [monitoring,hardware_health,
 ```
 
 With `--format json`, one line: `{"command":"report","dir":..,"profile":..,"checks":[..],"findings":[{"check":..,"entity":..,"message":..}],"metadata":{..}}`. `metadata` is the same as for `validate system`; `entity` is `null` for a finding that is about no single entity.
+
+## sam-verify
+
+```sh
+sam-verify SYSTEM_DIR --repo GITDIR --state FILE [--now TIMESTAMP] [--format text|json] [--no-update]
+make verify-observations SYSTEM=<dir> OBSERVATIONS=<git directory> STATE=<file> [NOW=<timestamp>] [FORMAT=json]
+```
+
+The engine side of the observation protocol (issue #18). It is a binary of its own because `sam` runs no program: it runs git and `ssh-keygen`. It validates the system in SYSTEM_DIR first (an invalid system prints its validation report and exits 1), then decides, for every host with a key in `observations.allowed_signers` and every branch `obs/<label>` of the local repository GITDIR, whether the head commit is accepted: signature, tree, record, digest, snapshot, namespace, order and freshness. The rules, the findings and the state file are described in [security/remote-observer.md](security/remote-observer.md#the-engine-side-sam-verify).
+
+| Option | Meaning |
+|---|---|
+| `--repo GITDIR` | A bare git repository, or a clone (its `.git` is used). Read only; never fetched here |
+| `--state FILE` | The last accepted commit of each host; created on the first acceptance, written only for accepted hosts. An unreadable state stops the run |
+| `--now TIMESTAMP` | The engine clock, `YYYY-MM-DDTHH:MM:SSZ`; default the output of `date -u` (for tests and replays) |
+| `--no-update` | Verify without writing the state |
+
+The profile's `max_snapshot_age_s` (default 900) and `clock_skew_s` (default 60) set the freshness limits. Exit codes: 0 every host accepted or unchanged and fresh, 1 findings or an invalid system, 2 usage or an error that stops the run.
+
+```text
+examples/systems/alpha: 3 host(s) in obs.git: 1 accepted, 1 unchanged, 1 rejected, 0 silent (now 2026-11-18T20:15:00Z, max age 900 s, clock skew 60 s)
+  host:node-01  accepted  seq 2  generated 2026-11-18T20:12:31Z  commit 1a2b3c4d5e
+  host:node-02  unchanged  seq 1  generated 2026-11-18T12:00:00Z
+      stale: the newest data (2026-11-18T12:00:00Z) is 29700 s old, the profile accepts 900 s
+  host:node-03  rejected  commit 9f8e7d6c5b
+      signature: the signature does not verify for host:node-03 with a key of allowed_signers (ssh-keygen status 255)
+```
+
+With `--format json`, one line: `{"command":"verify","dir":..,"repository":..,"now":..,"max_snapshot_age_s":..,"clock_skew_s":..,"hosts":[{"host_id":..,"status":..,"commit":..,"seq":..,"generated_at":..,"complete":..,"findings":[{"check":..,"message":..}]}]}`.
 
 ## query
 

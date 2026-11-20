@@ -60,9 +60,9 @@ Every arrow carries untrusted data into the next box: ① into the observer, ②
 | 1 | TLS verification switched off through git configuration (`/etc/gitconfig`, `~/.gitconfig`, repository config, `include.path`, `includeIf`) or environment (`GIT_SSL_NO_VERIFY`, `GIT_CONFIG_*`, `CURL_CA_BUNDLE`, `HTTPS_PROXY`) | Empty environment, `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `HOME=/nonexistent`; TLS settings forced with `-c`, which overrides every file | |
 | 2 | Wrong server: DNS spoofing, a CA that issues a certificate for the server name | Shipped CA bundle and `http.pinnedPubkey`; URL, CA and pin compiled into the binary | |
 | 3 | Redirect to another host, downgrade to `http://`, `ssh://`, `file://` or `ext::` | `http.followRedirects=false`, `protocol.allow=never`, `protocol.https.allow=always` | |
-| 4 | Malicious server responses exploit the git client (packfile parsing, the clone-time submodule and symlink bugs) | Push only: no clone, no fetch, no checkout, no working tree; `transfer.fsckObjects=true` | |
-| 5 | Server rewrites or rolls back a branch, replays an old commit, copies a commit to another host's branch | Engine: fast-forward only, `seq` strictly increasing, `generated_at` not older, path must name the branch's host | `Monotonic`, `Authenticity` |
-| 6 | Server pushes made-up commits | Engine accepts only commits signed by the branch host's key; the server holds no host key | `Authenticity` |
+| 4 | Malicious server responses exploit the git client (packfile parsing, the clone-time submodule and symlink bugs) | The observer pushes only: no clone, no fetch, no checkout, no working tree; `transfer.fsckObjects=true`. The engine (`sam-verify`) never connects to a server: it reads a local repository with read-only plumbing (`for-each-ref`, `cat-file`, `ls-tree`, `merge-base`), no checkout, no filters, hooks or replace objects. Whoever fetches that repository (CI) uses the forced settings of [remote-observer.md](remote-observer.md#reading-the-observations-the-engine-side) | |
+| 5 | Server rewrites or rolls back a branch, replays an old commit, copies a commit to another host's branch | Engine (`sam-verify`): fast-forward of the last accepted commit (`git merge-base --is-ancestor`; a last commit that is missing counts as rewritten), `seq` strictly increasing, `generated_at` not older, the tree is exactly `observations/<label>/{commit.json,snapshot.json}` and `host_id` and `snapshot.path` name the branch's host. The last accepted commit is kept in the state file | `Monotonic`, `Authenticity` |
+| 6 | Server pushes made-up commits | Engine accepts only commits signed by the branch host's key (`ssh-keygen -Y verify -I <host id> -n git` against `allowed_signers`: the key must be listed for exactly that host); the server holds no host key. An unsigned commit, or no usable `ssh-keygen`, is a rejection | `Authenticity` |
 
 ### Credential and keys (A3, A5, A6)
 
@@ -71,18 +71,25 @@ Every arrow carries untrusted data into the next box: ① into the observer, ②
 | 7 | Token read from `/proc/<pid>/cmdline` by a local user | Never on the command line: `GIT_CONFIG_COUNT/KEY/VALUE` environment, readable by the same user and root only | |
 | 8 | Token or key file read from disk | Root-owned, mode `0440`, group of the publisher only; on systemd `LoadCredential=` (private to the unit); the observe unit cannot read them | `RoleSeparation` |
 | 9 | Stolen token writes to the system repository: Prolog policies are code, so this is code execution on every analyst and CI machine | Token writes only to `sam-<system>-observations`; `allowed_signers` is in the system repository, which hosts cannot write | |
-| 10 | Compromised host writes another host's observations | Per-host signing key, verified by the engine against `allowed_signers`; path and branch must name the signing host. Branch protection is a second line, not relied on | `Authenticity` |
+| 10 | Compromised host writes another host's observations | Per-host signing key, verified by the engine against `allowed_signers`; path and branch must name the signing host. Branch protection is a second line, not relied on. A compromised host also cannot smuggle another host's data into its own snapshot: every entity id and observation must lie in the host's namespace (vector 31) | `Authenticity` |
 | 11 | Compromised host lies about itself | Not preventable: its own stream is untrusted from the compromise on. Detectable only by cross-checks against declared state (the engine's model checks) | (by design not covered) |
 
 ### Freshness and replay (A2, A5)
 
 | # | Vector | Mitigation | Model |
 |---|---|---|---|
-| 12 | Old snapshot replayed to hide a failing disk | `seq` and `generated_at` monotonic per host | `Monotonic` |
-| 13 | Publishing stopped to freeze an old, good state | Maximum age per validation profile; a stale host is a finding | `Freshness` |
-| 14 | Future-dated snapshot that would block later real ones | Engine rejects `generated_at` beyond the skew tolerance | `Freshness` |
-| 15 | Wrong host clock | `published_at` and the server's receive time give a second clock; engine flags skew | |
-| 16 | Repository flooded (A5) | One branch per host; size limits per file; Forgejo quota; the engine reads only the head commit | |
+| 12 | Old snapshot replayed to hide a failing disk | `seq` and `generated_at` monotonic per host (findings `replay`, `older`, `fast_forward`). Needs the state file: without it only the maximum age bounds a replay | `Monotonic` |
+| 13 | Publishing stopped to freeze an old, good state | `max_snapshot_age_s` of the validation profile (default 900 s); the last accepted data of a host older than that is the finding `stale`, a host with a key and no branch is `silent` | `Freshness` |
+| 14 | Future-dated snapshot that would block later real ones | Engine rejects `generated_at` beyond `clock_skew_s` of the profile (default 60 s): finding `future`. A rejected snapshot never enters the state, so it blocks nothing | `Freshness` |
+| 15 | Wrong host clock | `published_at` is a second clock in the record (not yet compared); the engine flags a `generated_at` beyond the skew tolerance (vector 14) | |
+| 16 | Repository flooded (A5) | One branch per host; size limits per file, checked with `git cat-file -s` before a file is read (snapshot 16 MiB, record 64 KiB, commit object 16 KiB: finding `size`); Forgejo quota; the engine reads only the head commit | |
+
+### Content of an authenticated snapshot (A5)
+
+| # | Vector | Mitigation | Model |
+|---|---|---|---|
+| 31 | A compromised host puts another host's entities or observations into its own validly signed snapshot, or names another host in `host_id`, to feed that host's results (the engine attributes data to the host of the path) | The tree is exactly the two files of the host's directory; `host_id` and `snapshot.path` of the record name the branch's host; the snapshot has exactly one host entity, `host:<label>`, every other entity is `<type>:<label>.<name>`, every observation names that host and its components. An id that belongs to another host (a host whose label extends this one: `a` and `a.b`) is foreign too (finding `namespace`) | `Authenticity` (path) |
+| 32 | A commit that git reads differently from what its signature covers (a second `gpgsig` header, extra headers, a merge, a NUL) | Only the form the publisher writes is accepted: `tree`, at most one `parent`, `author`, `committer`, at most one `gpgsig`, a message; the signed payload is the commit without that header, as git removes it; anything else is the finding `commit` | |
 
 ### Execution on the host (A3, A4, A7)
 
@@ -105,8 +112,8 @@ Every arrow carries untrusted data into the next box: ① into the observer, ②
 
 | # | Vector | Mitigation | Model |
 |---|---|---|---|
-| 29 | Observation data treated as code | Observations are JSON, parsed as data; never consulted as Prolog, never used as a regular expression | |
-| 30 | Resource exhaustion in the engine (huge files, many distinct strings filling the GNU Prolog atom table) | Size limits per file, string length limits, schema validation before use | |
+| 29 | Observation data treated as code | Observations are JSON, parsed as data; never consulted as Prolog, never used as a regular expression. Text from a repository (paths, ids, messages) is cleaned of control characters and cut at 120 bytes before it reaches a finding. Content is parsed only after the signature, the tree and the sizes are good, and a snapshot only after its digest matches the record | |
+| 30 | Resource exhaustion in the engine (huge files, many distinct strings filling the GNU Prolog atom table) | Size limits per file checked before reading (`git cat-file -s`: 16 MiB snapshot, 64 KiB record, 16 KiB commit object), the snapshot written to a file by the runner and never held as a Prolog list, one head commit per host, a timeout per git and ssh-keygen run, schema validation before use. Not covered: the atom table (`MAX_ATOM`) and the JSON parser on a snapshot near the 16 MiB limit are untested | |
 
 ## Known limitations
 
@@ -114,4 +121,6 @@ Every arrow carries untrusted data into the next box: ① into the observer, ②
 - A compromised host controls its own observations (vector 11).
 - FreeBSD lacks the systemd sandbox. Network isolation of the observe job needs a `pf` rule; GNU Prolog cannot use Capsicum.
 - The model is bounded (two hosts, few snapshots, one forged and one tampered commit) and abstracts data and signatures; see [observer-protocol.md](../formal/observer-protocol.md).
-- The collector part of #18 is done: no shell, absolute paths, a fixed environment, timeouts, output limits, no Docker or Podman listing (`collectors/common/collector_run.pl`, `collectors/native/collector_spawn.c`). The embedded configuration and the publisher (`collectors/common/collector_publish.pl`) are done too. The engine checks and the hardened units are not yet: the observer must not be deployed with elevated privileges before the units of [remote-observer.md](remote-observer.md#deployment) exist, and nothing verifies the published commits before the engine side of #18.
+- The collector part of #18 is done: no shell, absolute paths, a fixed environment, timeouts, output limits, no Docker or Podman listing (`collectors/common/collector_run.pl`, `collectors/native/collector_spawn.c`). The embedded configuration, the publisher (`collectors/common/collector_publish.pl`) and the engine side (`sam-verify`, `src/observation_rules.pl`) are done too. The hardened units and the Forgejo setup are not yet: the observer must not be deployed with elevated privileges before the units of [remote-observer.md](remote-observer.md#deployment) exist.
+- The engine accepts only the head of a branch and checks no commit between the last accepted one and the head. Everything in between is superseded, not verified; the head is what counts (`Engine(b)` of the model).
+- `sam-verify` reads a local repository: fetching it, and keeping the last accepted commit in it (never `git gc --prune=now`), is the operator's job. Without the state file a rewound branch looks new, and only the maximum age bounds a replay.

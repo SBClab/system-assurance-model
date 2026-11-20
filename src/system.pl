@@ -255,6 +255,22 @@ system_checks(Manifest, Dir, Checks) :-
     ;   kb_check_names(Checks)
     ).
 
+% system_profile_value(+Manifest, +Dir, +Key, +Default, -Value): a value of the selected
+% profile (max_snapshot_age_s, clock_skew_s), Default without a profile or without the key.
+% For a system that passed system_validate/4.
+system_profile_value(Manifest, Dir, Key, Default, Value) :-
+    (   json_get(Manifest, validation, V),
+        json_get(V, profile, Profile),
+        json_get(V, profiles, Rel),
+        system_join(Dir, Rel, Path),
+        json_load(Path, J),
+        json_get(J, profiles, Ps),
+        json_get(Ps, Profile, P),
+        json_get(P, Key, Value0)
+    ->  Value = Value0
+    ;   Value = Default
+    ).
+
 % system_thresholds(+Manifest, +Dir, -List): t(Metric, Degraded, Critical) of the
 % thresholds file, [] without one. For a system that passed system_validate/4.
 system_thresholds(Manifest, Dir, List) :-

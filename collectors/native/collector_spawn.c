@@ -9,6 +9,9 @@
  * SIGKILL after the grace period) and reaps the child.
  *
  * collector_spawn_c(+Argv, +Env, +Input, +MaxBytes, +TimeoutS, +GraceS, -Status, -Codes)
+ *   collector_spawn_file_c(+Argv, +Env, +Input, +OutPath, +MaxBytes, +TimeoutS, +GraceS, -Status, -Bytes):
+ *              the same, standard output into the file OutPath instead of a list (large
+ *              outputs: blobs of the observations repository); no file on timeout or oversize
  *   Argv, Env: atoms whose fields are separated by the code 0x1F (unit separator)
  *   Input:     standard input of the program (at most MAX_INPUT bytes; '': /dev/null),
  *              e.g. the tree of git mktree
@@ -19,6 +22,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -52,18 +56,18 @@ static char **split(char *s, char **v)
   return v;
 }
 
-static long now_ms(void)
+static int64_t now_ms(void)
 {
   struct timespec t;
 
   clock_gettime(CLOCK_MONOTONIC, &t);
-  return (long) t.tv_sec * 1000 + t.tv_nsec / 1000000;
+  return (int64_t) t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
 /* wait up to ms for the child; 1 and its status if it ended */
 static int reap(pid_t pid, long ms, int *st)
 {
-  long end = now_ms() + ms;
+  int64_t end = now_ms() + ms;
   struct timespec pause = { 0, 20 * 1000000 };
 
   for (;;)
@@ -106,24 +110,35 @@ static PlTerm codes(const unsigned char *buf, size_t n)
   return t;
 }
 
-PlBool collector_spawn_c(char *argv_s, char *env_s, char *input, PlLong max_bytes, PlLong timeout_s,
-                         PlLong grace_s, PlTerm *status, PlTerm *out)
+#define CHUNK 65536
+
+/* The common body of collector_spawn_c and collector_spawn_file_c. out_path NULL: the
+ * output becomes a list of codes in *out. Otherwise it is written to the file out_path
+ * (created with mode 0600, never through a symbolic link) as it arrives, so that a large
+ * output never is a Prolog list, and *out is the number of bytes; a program that is killed
+ * or writes more than max_bytes leaves no file. */
+static PlBool run(char *argv_s, char *env_s, char *input, const char *out_path, PlLong max_bytes,
+                  PlLong timeout_s, PlLong grace_s, PlTerm *status, PlTerm *out)
 {
   size_t in_len = strlen(input);
+  int ofd = -1;
   int in[2] = { -1, -1 };
   char *a = strdup(argv_s), *e = strdup(env_s);
   char *argv[MAX_FIELDS + 1], *envp[MAX_FIELDS + 1];
   unsigned char *buf = NULL;
   size_t len = 0;
   int fd[2], st = 0, result = 0;
-  long deadline;
+  int64_t deadline;
   pid_t pid;
 
   if (!a || !e || !split(a, argv) || !split(e, envp) || argv[0][0] != '/'
-      || in_len > MAX_INPUT || (in_len > 0 && pipe(in) < 0)
-      || max_bytes < 0 || (buf = malloc((size_t) max_bytes + 1)) == NULL || pipe(fd) < 0)
+      || in_len > MAX_INPUT || max_bytes < 0
+      || (buf = malloc(out_path ? CHUNK : (size_t) max_bytes + 1)) == NULL
+      || (out_path && (ofd = open(out_path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600)) < 0)
+      || (in_len > 0 && pipe(in) < 0) || pipe(fd) < 0)
     {
       if (in[0] >= 0) { close(in[0]); close(in[1]); }
+      if (ofd >= 0) { close(ofd); unlink(out_path); }
       free(a); free(e); free(buf);
       return PL_FALSE;
     }
@@ -133,6 +148,7 @@ PlBool collector_spawn_c(char *argv_s, char *env_s, char *input, PlLong max_byte
     {
       close(fd[0]); close(fd[1]);
       if (in_len > 0) { close(in[0]); close(in[1]); }
+      if (ofd >= 0) { close(ofd); unlink(out_path); }
       free(a); free(e); free(buf);
       return PL_FALSE;
     }
@@ -163,7 +179,7 @@ PlBool collector_spawn_c(char *argv_s, char *env_s, char *input, PlLong max_byte
   for (;;)
     {
       struct pollfd p = { fd[0], POLLIN, 0 };
-      long left = deadline - now_ms();
+      int64_t left = deadline - now_ms();
       ssize_t r;
 
       if (left <= 0)
@@ -176,11 +192,16 @@ PlBool collector_spawn_c(char *argv_s, char *env_s, char *input, PlLong max_byte
         continue;
       if (r <= 0)
         continue;                   /* loops to the deadline check */
-      r = read(fd[0], buf + len, (size_t) max_bytes + 1 - len);
+      r = out_path ? read(fd[0], buf, CHUNK) : read(fd[0], buf + len, (size_t) max_bytes + 1 - len);
       if (r < 0 && errno == EINTR)
         continue;
       if (r <= 0)
         break;                      /* end of output */
+      if (out_path && write(ofd, buf, (size_t) r) != r)
+        {
+          result = 3;               /* cannot write the file */
+          break;
+        }
       len += (size_t) r;
       if (len > (size_t) max_bytes)
         {
@@ -195,7 +216,7 @@ PlBool collector_spawn_c(char *argv_s, char *env_s, char *input, PlLong max_byte
   else
     {
       /* the output ended; the program may still run (it closed standard output) */
-      long left = deadline - now_ms();
+      int64_t left = deadline - now_ms();
 
       if (!reap(pid, left > 0 ? left : 0, &st))
         {
@@ -208,16 +229,44 @@ PlBool collector_spawn_c(char *argv_s, char *env_s, char *input, PlLong max_byte
     *status = Pl_Mk_String("timeout");
   else if (result == 2)
     *status = Pl_Mk_String("oversize");
+  else if (result == 3)
+    *status = Pl_Mk_Integer(-2);
   else if (WIFEXITED(st))
     *status = Pl_Mk_Integer(WEXITSTATUS(st));
   else if (WIFSIGNALED(st))
     *status = Pl_Mk_Integer(128 + WTERMSIG(st));
   else
     *status = Pl_Mk_Integer(-1);
-  *out = result == 0 ? codes(buf, len) : codes(buf, 0);
+  if (out_path)
+    {
+      close(ofd);
+      if (result != 0)
+        unlink(out_path);
+      *out = Pl_Mk_Integer(result == 0 ? (PlLong) len : 0);
+    }
+  else
+    *out = result == 0 ? codes(buf, len) : codes(buf, 0);
 
   free(a); free(e); free(buf);
   return PL_TRUE;
+}
+
+PlBool collector_spawn_c(char *argv_s, char *env_s, char *input, PlLong max_bytes, PlLong timeout_s,
+                         PlLong grace_s, PlTerm *status, PlTerm *out)
+{
+  return run(argv_s, env_s, input, NULL, max_bytes, timeout_s, grace_s, status, out);
+}
+
+/* collector_spawn_file_c(+Argv, +Env, +Input, +OutPath, +MaxBytes, +TimeoutS, +GraceS, -Status, -Bytes) */
+PlBool collector_spawn_file_c(char *argv_s, char *env_s, char *input, char *out_path, PlLong max_bytes,
+                              PlLong timeout_s, PlLong grace_s, PlTerm *status, PlLong *bytes)
+{
+  PlTerm out;
+  PlBool ok = run(argv_s, env_s, input, out_path, max_bytes, timeout_s, grace_s, status, &out);
+
+  if (ok)
+    *bytes = Pl_Rd_Integer(out);
+  return ok;
 }
 
 /* collector_private_dir(+Path): Path is a directory only this user can use, for TMPDIR

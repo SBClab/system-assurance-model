@@ -25,9 +25,14 @@
           "items": { "enum": ["monitoring", "hardware_health", "stale", "unknown"] }
         },
         "max_snapshot_age_s": {
-          "description": "Maximum age of an observed snapshot accepted by the engine (MaxAge of docs/formal/observer-protocol.md, used by #18).",
+          "description": "Maximum age of an observed snapshot accepted by the engine (MaxAge of docs/formal/observer-protocol.md): older data is a finding, sam-verify (#18). Default 900.",
           "type": "integer",
           "minimum": 1
+        },
+        "clock_skew_s": {
+          "description": "How far a snapshot's generated_at may lie ahead of the engine's clock before it counts as from the future (sam-verify, #18). Default 60.",
+          "type": "integer",
+          "minimum": 0
         }
       }
     }

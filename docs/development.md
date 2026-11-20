@@ -55,10 +55,11 @@ The `Makefile` wraps the commands below (plain make, works with GNU and BSD make
 | `make tla-system-test` | the TLC flow on the fixtures: `alpha` passes and its result validates, `tla-violation` violates Authenticity and its result makes the system invalid |
 | `make collect` | build `build/sam-collect`, the hardware inventory collector (see below) |
 | `make collect-test` | build `sam` and `sam-collect` and test the collector binary: replay of every fixture, collecting this machine for real, and capture-then-replay giving the identical snapshot |
+| `make verify`, `make verify-test`, `make verify-observations SYSTEM=<dir> OBSERVATIONS=<git dir> STATE=<file>` | build `build/sam-verify`, the engine side of the observation protocol; test the binary (exit codes, a silent host); run it on a local copy of the observations repository (see [below](#verify-the-observations)) |
 | `make embed` | regenerate `src/sam_schema_data.pl` after a schema change or a new TLC pin |
 | `make build-data` | write `build/sam_build_data.pl` (not committed): the engine commit and whether the tree has changes, linked into `sam` and `sam-collect` and loaded by `check`; those targets run it themselves. Outside a git checkout the commit is unknown |
 | `make validate-system SYSTEM=<dir> [FORMAT=json]` | validate a system repository with its revisions and engine pin; see [architecture/repositories.md](architecture/repositories.md#validating-a-system-repository) |
-| `make docker-check`, `docker-sam`, `docker-sam-test`, `docker-system-test`, `docker-collect`, `docker-collect-test`, `docker-embed` | the same inside the `prolog-utilities` image (needs Docker). The Linux binaries get the suffix `-docker` (`build/sam-docker`, `build/check-docker`) so they coexist with the native ones; run `build/sam-docker` inside the image: `docker run --rm -v "$PWD:/w" -w /w --entrypoint build/sam-docker ghcr.io/codiepp/prolog-utilities:latest validate model FILE` |
+| `make docker-check`, `docker-sam`, `docker-sam-test`, `docker-system-test`, `docker-collect`, `docker-collect-test`, `docker-verify`, `docker-verify-test`, `docker-embed` | the same inside the `prolog-utilities` image (needs Docker). The Linux binaries get the suffix `-docker` (`build/sam-docker`, `build/check-docker`) so they coexist with the native ones; run `build/sam-docker` inside the image: `docker run --rm -v "$PWD:/w" -w /w --entrypoint build/sam-docker ghcr.io/codiepp/prolog-utilities:latest validate model FILE` |
 | `make clean` | remove `build/` |
 
 `PLLIB` defaults to the image's `/home/user/lib/gprolog`; set it for a local install, for example `make PLLIB=$HOME/lib/gprolog check`. `IMAGE` selects another container image.
@@ -133,13 +134,23 @@ Both libraries can be built without SWI-Prolog: `make -C pl_toolbox libpltoolbox
 
 Add `tests/test_<topic>.pl`. Every zero-arity predicate named `test_*` is a test and passes if it succeeds, so nothing else may start with `test_`. Test files contain only tests and helpers named `t_*` (unique across files, all tests share one namespace); sources are loaded first. Fixtures come from `examples/` or captured command output; unit tests never touch live infrastructure.
 
+## Verify the observations
+
+`make verify` builds `build/sam-verify` (collectors, the engine and the C runner linked, no observer configuration). It reads a local bare repository of the observations and the system's `allowed_signers`, and writes the state file ([cli.md](cli.md#sam-verify), [security/remote-observer.md](security/remote-observer.md#the-engine-side-sam-verify)):
+
+```sh
+make verify-observations SYSTEM=../sam-mysystem OBSERVATIONS=observations.git STATE=build/observations-state.json
+```
+
+It needs `git` and `ssh-keygen` (OpenSSH) at their usual absolute paths (`collector_<p>_binary/2`). `tests/test_verify.pl` tests the rules on crafted facts and the whole flow with real git and real signatures (a first acceptance, unchanged, the next snapshot, a rewound branch, a foreign signer, an unsigned commit, hostile trees and records); `tests/craft-commit.sh` makes the hostile signed commits. The signed cases need an `ssh-keygen` that can write a key and are skipped, with a message, otherwise (an AppArmor-confined `ssh-keygen`).
+
 ## Native code
 
 `collectors/native/` holds the only C of the project, linked into `sam-collect`, `sam-publish` and `build/check` through the gplc foreign interface (`collector_spawn.pl` declares it; it is linked, never consulted). It needs nothing but libc:
 
 | File | Why it is C |
 |---|---|
-| `collector_spawn.c` | GNU Prolog's `popen/3` and `exec/5` run `$SHELL -c`, and `spawn/3` cannot capture output: programs are started with `execve`, an argument vector and a fixed environment, with a timeout and an output limit ([security/remote-observer.md](security/remote-observer.md#binaries-arguments-and-paths)) |
+| `collector_spawn.c` | GNU Prolog's `popen/3` and `exec/5` run `$SHELL -c`, and `spawn/3` cannot capture output: programs are started with `execve`, an argument vector and a fixed environment, with a timeout and an output limit ([security/remote-observer.md](security/remote-observer.md#binaries-arguments-and-paths)); their output can go into a file instead of a list (`collector_spawn_file_c`: blobs of the observations repository, up to 16 MiB, never held in memory; no file is left after a timeout or an overflow) |
 | `collector_sha256.c` | GNU Prolog has no digest. The commit record carries the SHA-256 of the snapshot (`snapshot.sha256`, [schemas/observation-commit.schema.json](../schemas/observation-commit.schema.json)) |
 
 **SHA-256 is our own implementation, not OpenSSL's libcrypto** (decided in #18). Linking libcrypto is feasible: OpenSSL 3 with headers is present on every build host (FreeBSD base system, `libssl-dev` on Debian and Ubuntu, the CI image) except macOS, where it comes from Homebrew. It was rejected because:

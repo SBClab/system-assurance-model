@@ -111,7 +111,8 @@ engine/build/sam-<system_id> query . affected_by_failure host:node-01
 | Field | Meaning |
 |---|---|
 | `checks` | The checks `sam-<system> report` runs, in report order. Omitted: all of them. Without a selected profile, all of them too |
-| `max_snapshot_age_s` | The oldest observed snapshot the engine accepts (`MaxAge` of [observer-protocol.md](../formal/observer-protocol.md)); used by the observations side (#18) |
+| `max_snapshot_age_s` | The oldest observed snapshot the engine accepts (`MaxAge` of [observer-protocol.md](../formal/observer-protocol.md)): `sam-verify` reports data older than this as `stale`. Default 900 |
+| `clock_skew_s` | How far a snapshot's `generated_at` may lie ahead of the engine's clock before `sam-verify` rejects it as from the future. Default 60 |
 
 | Check | Finding |
 |---|---|
@@ -178,7 +179,7 @@ sam-<system>-observations/
 ```
 
 - Each host has its own token (write access to this repository only) and its own signing key.
-- The engine accepts a branch head only if it is signed by the key that `observers/allowed_signers` in the system repository lists for that host, writes only that host's directory, and is newer and fresh enough ([observer-protocol.md](../formal/observer-protocol.md)).
+- The engine accepts a branch head only if it is signed by the key that `observers/allowed_signers` in the system repository lists for that host, writes only that host's directory, and is newer and fresh enough ([observer-protocol.md](../formal/observer-protocol.md)). `build/sam-verify` does this ([remote-observer.md](../security/remote-observer.md#the-engine-side-sam-verify), [cli.md](../cli.md#sam-verify)) and keeps the last accepted commit of each host in a state file outside both repositories.
 - Access to this repository is restricted like the system's: the snapshots contain serial numbers, addresses and host names.
 - High-frequency telemetry does not belong here either; the observation rate is bounded by the timer.
 

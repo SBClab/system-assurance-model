@@ -134,6 +134,30 @@ collector_spawn(Platform, Bin, Args, Env, Input, Status, Lines) :-
     ;   Status = 127, Lines = []
     ).
 
+% collector_spawn_raw(+Platform, +Bin, +Args, +Env, +Input, +MaxBytes, -Status, -Codes): the
+% same, the output as the codes of its bytes, unchanged (collector_spawn/7 cleans it into
+% lines). Status 127: no such program (or an argument with the separator code, or an
+% Input of more than 16 KiB). For output that must be exact, e.g. a commit signature.
+collector_spawn_raw(Platform, Bin, Args, Env, Input, Max, Status, Codes) :-
+    (   collector_binary_path(Platform, Bin, Path), collector_fields([Path|Args], A), collector_fields(Env, E),
+        collector_timeout(Bin, T), collector_limit(grace_s, G),
+        collector_spawn_c(A, E, Input, Max, T, G, Status0, Codes0)
+    ->  Status = Status0, Codes = Codes0
+    ;   Status = 127, Codes = []
+    ).
+
+% collector_spawn_to_file(+Platform, +Bin, +Args, +Env, +Input, +OutFile, +MaxBytes, -Status, -Bytes):
+% the output into OutFile (mode 0600, never through a link), Bytes of it. Nothing is
+% written beyond MaxBytes or when the program is killed: Status timeout or oversize and
+% no file. Status 127 as above, also when OutFile cannot be created.
+collector_spawn_to_file(Platform, Bin, Args, Env, Input, OutFile, Max, Status, Bytes) :-
+    (   collector_binary_path(Platform, Bin, Path), collector_fields([Path|Args], A), collector_fields(Env, E),
+        collector_timeout(Bin, T), collector_limit(grace_s, G),
+        collector_spawn_file_c(A, E, Input, OutFile, Max, T, G, Status0, Bytes0)
+    ->  Status = Status0, Bytes = Bytes0
+    ;   Status = 127, Bytes = 0
+    ).
+
 collector_read_result(oversize, oversize, []).
 collector_read_result(codes(Cs), 0, Lines) :- collector_codes_lines(Cs, Lines).
 

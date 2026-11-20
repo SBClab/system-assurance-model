@@ -61,12 +61,29 @@ Each of the engine's checks is necessary. Removing one at a time from `Acceptabl
 | not older than `MaxAge` | `Freshness` |
 | not in the future | `Freshness` |
 
+## Implementation
+
+`sam-verify` ([remote-observer.md](../security/remote-observer.md#the-engine-side-sam-verify)) implements `Engine(b)`; each clause of `Acceptable` has a finding and a test (`tests/test_verify.pl`):
+
+| `Acceptable` | Finding | Rule |
+|---|---|---|
+| `c.path = b` | `path`, `record`, `namespace` | `obsv_tree_findings/4`, `obsv_record_findings/4`, `obsv_namespace_findings/4` (the tree is exactly the two files of the host's directory; every id of the snapshot is in the host's namespace) |
+| `VerifySigner => c.signer = b` | `unsigned`, `signature`, `commit` | `obsv_parse_commit/2`, `obsv_signature_findings/3`; `ssh-keygen -Y verify -I <host id> -n git` |
+| `c.seq > last[c.path].seq` | `replay` | `obsv_order_findings/4` |
+| `c.gen >= last[c.path].gen` | `older` | `obsv_order_findings/4` |
+| (the model has no history of the branch) | `fast_forward` | `obsv_order_findings/4`: `git merge-base --is-ancestor`; stronger than the model, which accepts a rewound head only if `seq` and `gen` also fail |
+| `c.gen <= clock` | `future` | `obsv_time_findings/5`, tolerance `clock_skew_s` (the model has none) |
+| `clock - c.gen <= MaxAge` | `stale` | `obsv_time_findings/5`, `max_snapshot_age_s` |
+| `last` | the state file | `obsv_state_parse/2`, `obsv_state_json/2` |
+
+The model abstracts what the implementation checks in addition: file sizes, the record and snapshot schemas, the digest, the commit form. `silent`, `stale` and `unknown_host` report what the model leaves to the absence of an `Engine` step.
+
 ## Abstractions and limits
 
 - **Bounded.** Two hosts (one compromised), two snapshots per host, three time steps, one forged and one tampered commit. Larger bounds make the state space grow quickly; the bounds cover each attack at least once.
 - **Signatures are abstract.** A commit carries its signer; the model assumes that only the holder of a key can sign with it and that verification is correct (`ssh-keygen -Y verify`, git).
 - **Data is abstract.** `"real"` or `"fake"` stands for the content; parsing, schema validation and size limits are not modeled.
 - **Capabilities are constants.** `RoleSeparation` states the design of the units; that systemd and the kernel enforce it is an assumption.
-- **The engine reads only branch heads**, as the implementation will.
+- **The engine reads only branch heads**, as `sam-verify` does (the commits between the last accepted one and the head are superseded, not verified).
 - **Only safety.** No liveness: the model does not claim that observations eventually arrive (network, server and timers are outside the engine's control). Staleness is reported by the engine instead.
 - **Not verified:** that OS utilities or hardware firmware are free of side effects when the allowed operations run. See [observer-threat-model.md](../security/observer-threat-model.md).

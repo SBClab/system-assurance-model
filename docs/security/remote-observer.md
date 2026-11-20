@@ -93,8 +93,8 @@ Device nodes are opened only by `smartctl`. `board_serial` is readable by root o
 | Output of one command, one file read | 4 MiB | status `oversize`, no data from it |
 | One string in the snapshot | 4096 bytes per output line, control characters, U+2028 and U+2029 replaced by spaces | truncated (never inside a UTF-8 sequence) |
 | Whole `sam-observe` run | 300 s (`RuntimeMaxSec`) | unit killed, nothing spooled |
-| Snapshot file | 16 MiB | engine rejects the commit |
-| Commit record | 64 KiB | engine rejects the commit |
+| Snapshot file | 16 MiB | `sam-verify` rejects the commit (finding `size`, checked before the file is read) |
+| Commit record | 64 KiB | `sam-verify` rejects the commit (finding `size`) |
 
 - A failed operation (error, timeout, oversize, not installed, unparsable) has its status in the commit record. Its data is absent, never partial; the snapshot is still published, with `complete: false` if a required command failed (`sam-collect` exit code 1). Missing data is a finding; silence is not an option.
 - A fatal error (`sam-collect` exit code 2: no platform, time or host identity) spools nothing and is logged. The next timer run tries again.
@@ -129,6 +129,53 @@ The engine accepts the head commit of `obs/<host>` only if all hold, and reports
 5. both files validate against their schemas and are within the size limits; `snapshot.sha256` and `bytes` match.
 
 A host that stops publishing becomes stale: "no fresh observation" is itself a finding.
+
+### The engine side: `sam-verify`
+
+```sh
+build/sam-verify SYSTEM_DIR --repo GITDIR --state FILE [--now TIMESTAMP] [--format text|json] [--no-update]
+make verify-observations SYSTEM=<dir> OBSERVATIONS=<git directory> STATE=<file> [NOW=<timestamp>] [FORMAT=json]
+```
+
+`sam` itself runs no program, so the check is a binary of its own (`make verify`): `collectors/common/verify_observations.pl` reads the repository with git and verifies signatures with `ssh-keygen`, through the same runner as the collectors (absolute paths, a fixed environment, a private `TMPDIR`, timeouts), and `src/observation_rules.pl` holds the rules, pure and tested on crafted facts. The system must be valid (`validate system` runs first); `observations.allowed_signers` must be in its manifest. The limits come from the selected profile: `max_snapshot_age_s` (default 900) and `clock_skew_s` (default 60).
+
+For every host with a key in `allowed_signers` (a principal `host:<label>`) and every branch `obs/<label>` of the repository it decides about the **head** commit, as `Engine(b)` of the [TLA+ model](../formal/observer-protocol.md) does. Every check of the contract above has a finding:
+
+| Contract | Finding | How |
+|---|---|---|
+| 1. only the host's two files; `host_id` matches | `path`, `record` | `git ls-tree -r -z` of the head: exactly `observations/<label>/commit.json` and `snapshot.json`, regular files (mode 100644, no link, no submodule), nothing else. The record's `host_id` is `host:<label>` and its `snapshot.path` names the host's directory |
+| 2. signed by the host's key | `unsigned`, `signature`, `commit` | The commit object is parsed strictly (`tree`, at most one `parent`, `author`, `committer`, at most one `gpgsig`, a message; no merge, no NUL, at most 16 KiB). The signed payload is the commit without the `gpgsig` header, as git removes it. `ssh-keygen -Y verify -f allowed_signers -I <host id> -n git -s <signature> < payload`: good only for a key listed for exactly that host. No `ssh-keygen` is a rejection |
+| 3. fast-forward, `seq` greater, `generated_at` not older | `fast_forward`, `replay`, `older` | Against the state file: `git merge-base --is-ancestor <last accepted> <head>`; a last commit that is missing counts as rewritten |
+| 4. not in the future, not stale | `future`, `stale` | `generated_at` against the engine clock (`date`, or `--now`): at most `clock_skew_s` ahead, at most `max_snapshot_age_s` old |
+| 5. schemas, sizes, digest | `size`, `record`, `digest`, `snapshot`, `namespace` | Sizes with `git cat-file -s` before anything is read: 16 MiB snapshot, 64 KiB record. The record against `schemas/observation-commit.schema.json`; `snapshot.sha256` and `bytes` against the file; the snapshot against `schemas/infrastructure.schema.json` and the model checks, and its `generated_at` and `schema_version` against the record. **Namespace:** the snapshot has one host entity, `host:<label>`; every other entity is `<type>:<label>.<name>`; every observation names that host. An id of another host, including a host whose label extends this one (`a` and `a.b`), is foreign |
+| a host that stops publishing | `stale`, `silent` | The last accepted data older than the maximum age is `stale`; a host with a key and no branch is `silent`; a branch of a host without a key is `unknown_host` |
+
+Content is read only after the earlier checks hold: the commit is parsed before the signature is verified, the tree is checked before a file is read, a snapshot is parsed only after its digest matches the record. A snapshot is written to a file by the runner (never held as a Prolog list), and a file over its limit is never read. Text from the repository that reaches a finding (paths, ids) has its control characters replaced and is cut at 120 bytes. A host never drops out of the result: a rule that fails or throws is a rejection.
+
+**State.** `FILE` is the engine's memory, `{"schema_version":"1","hosts":{"host:<label>":{"commit":…,"seq":…,"generated_at":…,"accepted_at":…}}}`: the last commit accepted for each host, the `last` of the model. It is written (through a rename) after the run, only for accepted hosts; a rejection changes nothing. Without it a rewound or replayed branch looks like news and only the maximum age bounds a replay, so keep it between runs, outside both the observations repository (a host could write it) and the system repository. A state file that cannot be read stops the run (exit 2): the last accepted commits are never guessed. `--no-update` leaves it alone. Decommissioned hosts (no key any more) keep their entry untouched.
+
+**Result.** One line per host: `accepted`, `unchanged` (the head is the last accepted commit; it is not verified again, a commit id is its content), `rejected` or `silent`, with its findings. `--format json` gives the same as an object (`hosts[].status`, `commit`, `seq`, `generated_at`, `complete`, `findings[]`). Exit codes: 0 every host is accepted or unchanged and fresh, 1 any finding or an invalid system, 2 usage or an error that stops the run (no repository, no `allowed_signers`, an unreadable state, nothing to verify). `complete` is the record's flag (a required command failed); the data of an incomplete snapshot is accepted with its unknown facts.
+
+**64-bit only:** timestamps are compared as Unix seconds, like the knowledge base (`kb_epoch/2`); a 32-bit build (armv7) cannot run `sam-verify`.
+
+**Not done by `sam-verify`:** it never connects to a server (fetching is described next), and it does not yet hand the accepted snapshots to the knowledge base: what the report does with them is not part of #18's checklist.
+
+### Reading the observations (the engine side)
+
+The repository is read where it is: a bare repository, or the `.git` of a clone, owned by the user that runs `sam-verify` (git refuses a foreign owner). Keeping it up to date is a `git fetch` of the engine's CI, with the forced settings of the publisher (no configuration file, https only, no redirect, objects checked) and a read-only token, in the environment, never an argument:
+
+```sh
+git init --bare observations.git     # once
+env -i HOME=/nonexistent GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null PATH=/usr/bin:/bin \
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: token $READ_TOKEN" \
+  git --git-dir=observations.git -c protocol.allow=never -c protocol.https.allow=always \
+      -c http.followRedirects=false -c http.sslVerify=true -c transfer.fsckObjects=true \
+      -c credential.helper= -c core.hooksPath=/dev/null \
+      fetch --no-tags --no-recurse-submodules https://…/sam-<system>-observations.git \
+      '+refs/heads/obs/*:refs/heads/obs/*'
+```
+
+The forced `+` follows a rewritten branch; the objects of the old commits stay, which is how `sam-verify` recognises it (`merge-base --is-ancestor`). **Do not prune objects** (`git gc --prune=now`): the last accepted commit must stay in the repository. `sam-verify` reads with `for-each-ref`, `cat-file`, `ls-tree` and `merge-base` only, under the same forced settings, `GIT_NO_REPLACE_OBJECTS=1` and `GIT_CONFIG_*` empty; a `refs/replace/` namespace in the repository cannot change what it reads.
 
 ## Git hardening (sam-publish)
 

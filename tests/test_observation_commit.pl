@@ -44,3 +44,8 @@ test_observation_commit_rejects_path_outside_host_directory :-
 
 test_observation_commit_rejects_bad_digest :-
     t_oc_snapshot(sha256, 'ABC', S), t_oc_rejects(snapshot, S).
+
+% the binaries carry the commit record schema (sam-verify validates records with it)
+test_observation_commit_embedded_schema_is_current :-
+    t_cli_codes('schemas/observation-commit.schema.json', C),
+    atom_codes(T, C), sam_observation_commit_schema_text(T).

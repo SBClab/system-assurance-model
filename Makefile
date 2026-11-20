@@ -12,6 +12,10 @@
 #   make collect OBSERVER_URL=https://... OBSERVER_HOST_ID=host:NAME OBSERVER_PIN=sha256//... OBSERVER_CA=<pem> [OBSERVER_BINARIES='name=/path ...']
 #                   the same for one observer host, with its configuration embedded
 #   make collect-test  build both and test sam-collect: fixture replay, this machine
+#   make verify     build build/sam-verify: which host observations the engine accepts (#18)
+#   make verify-observations SYSTEM=<dir> OBSERVATIONS=<git dir> STATE=<file> [FORMAT=json] [NOW=<timestamp>]
+#                   verify the heads of the observation branches against the system's allowed_signers
+#   make verify-test  build sam-verify and test the binary
 #   make embed      regenerate src/sam_schema_data.pl after a schema change
 #   make build-data write build/sam_build_data.pl: the engine commit and whether the tree
 #                   is modified (done by sam, collect and check)
@@ -22,7 +26,7 @@
 #   make tla-system SYSTEM=<dir>
 #                   model-check the system's TLA+ composition: build/tlc/<system_id>.json
 #   make tla-system-test  the TLC flow on the fixtures (alpha passes, tla-violation fails)
-#   make docker-check | docker-sam | docker-sam-test | docker-system-test | docker-collect | docker-collect-test | docker-embed
+#   make docker-check | docker-sam | docker-sam-test | docker-system-test | docker-collect | docker-collect-test | docker-verify | docker-verify-test | docker-embed
 #                   the same inside the prolog-utilities image; the binaries get the
 #                   suffix -docker (build/sam-docker, build/check-docker, ...) so they
 #                   coexist with the native ones
@@ -51,8 +55,9 @@ NATIVE_C = collectors/native/*.c
 SAM = build/sam$(SUFFIX)
 COLLECT = build/sam-collect$(SUFFIX)
 PUBLISH = build/sam-publish$(SUFFIX)
+VERIFY = build/sam-verify$(SUFFIX)
 
-.PHONY: all sam sam-test system system-test collect collect-test check embed build-data validate-system tla-check tla-system tla-system-test clean docker-check docker-sam docker-sam-test docker-system-test docker-collect docker-collect-test docker-embed
+.PHONY: all sam sam-test system system-test collect collect-test verify verify-observations verify-test check embed build-data validate-system tla-check tla-system tla-system-test clean docker-check docker-sam docker-sam-test docker-system-test docker-collect docker-collect-test docker-verify docker-verify-test docker-embed
 
 all: sam
 
@@ -213,6 +218,40 @@ system-test: sam
 # give valid snapshots (the telemetry ones with --telemetry); then this machine is collected
 # for real, with and without telemetry, and the capture of that
 # run, replayed, must give the identical snapshot.
+# The engine side of the observation protocol (issue #18, collectors/common/verify_observations.pl):
+# sam-verify decides which host observations the engine accepts. It reads a local copy of
+# the observations repository and writes the state file (the last accepted commits).
+verify: build-data
+	$(GPLC) -o $(VERIFY) scripts/verify_main.pl $(ENGINE) $(BUILD_DATA) collectors/*/*.pl $(NATIVE_C) $(LIBS)
+
+verify-observations: verify
+	@if [ -z "$(SYSTEM)" ] || [ -z "$(OBSERVATIONS)" ] || [ -z "$(STATE)" ]; then \
+	  echo "usage: make verify-observations SYSTEM=<system repository> OBSERVATIONS=<git directory> STATE=<state file> [FORMAT=json] [NOW=<timestamp>]"; exit 2; fi; \
+	if [ -n "$(NOW)" ]; then set -- --now "$(NOW)"; else set --; fi; \
+	$(VERIFY) "$(SYSTEM)" --repo "$(OBSERVATIONS)" --state "$(STATE)" "$$@" --format $(FORMAT)
+
+# Black-box test of sam-verify: usage and error exit codes, a repository without a branch for
+# a host that has a key (a finding, exit 1, the clock from date), no state written.
+# The signed flows are tested in tests/test_verify.pl (make check).
+verify-test: verify
+	@fail=0; \
+	expect() { want=$$1; shift; rc=0; "$$@" >/dev/null 2>&1 || rc=$$?; \
+	  if [ $$rc -eq $$want ]; then echo "ok   [$$want] $$*"; else echo "FAIL [exit $$rc, want $$want] $$*"; fail=1; fi; }; \
+	expect 0 $(VERIFY) --version; expect 2 $(VERIFY); expect 2 $(VERIFY) --bogus; \
+	rm -rf build/verify-test; mkdir -p build/verify-test; \
+	expect 2 $(VERIFY) examples/systems/alpha --repo build/verify-test/no-such --state build/verify-test/state.json; \
+	git init -q --bare build/verify-test/repo.git; \
+	expect 2 $(VERIFY) examples/systems/alpha --repo build/verify-test/repo.git --state build/verify-test/state.json; \
+	expect 2 $(VERIFY) examples/systems/gamma --repo build/verify-test/repo.git --state build/verify-test/state.json; \
+	cp -R examples/systems/alpha build/verify-test/system; \
+	echo "host:node-01 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" > build/verify-test/system/observers/allowed_signers; \
+	expect 1 $(VERIFY) build/verify-test/system --repo build/verify-test/repo.git --state build/verify-test/state.json; \
+	$(VERIFY) build/verify-test/system --repo build/verify-test/repo.git --state build/verify-test/state.json --format json > build/verify-test/out.json 2>&1 || true; \
+	if grep -q '"status":"silent"' build/verify-test/out.json && grep -q '"command":"verify"' build/verify-test/out.json; \
+	then echo "ok   a host with a key and no branch is silent"; else echo "FAIL silent host"; cat build/verify-test/out.json; fail=1; fi; \
+	if [ ! -e build/verify-test/state.json ]; then echo "ok   no state written without an acceptance"; else echo "FAIL state written"; fail=1; fi; \
+	exit $$fail
+
 collect-test: sam collect
 	@fail=0; \
 	expect() { want=$$1; shift; rc=0; "$$@" >/dev/null 2>&1 || rc=$$?; \
@@ -371,6 +410,12 @@ docker-collect: build-data
 
 docker-collect-test: build-data
 	$(DOCKER) collect-test SUFFIX=-docker
+
+docker-verify: build-data
+	$(DOCKER) verify SUFFIX=-docker
+
+docker-verify-test: build-data
+	$(DOCKER) verify-test SUFFIX=-docker
 
 docker-embed:
 	$(DOCKER) embed SUFFIX=-docker
