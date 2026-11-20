@@ -43,7 +43,7 @@ Finite, compiled into the binary, the same on every host. Nothing on the host or
 | `get_disk_inventory` | `disks`, `mounts`, `df` | `disks`, `mounts`, `df` | none |
 | `get_zfs_status` | `zpool` | `zpool` | none |
 | `get_cpu_telemetry` | `loadavg`, `uptime`, `temps` | `uptime_load`, `temps` | none |
-| `get_memory_telemetry` | `memory` (defined; no telemetry metric yet) | none yet | none |
+| `get_memory_telemetry` | `meminfo` | `meminfo` | none |
 | `get_disk_statistics` | `diskstats` | `iostat` | none |
 | `get_network_statistics` | `netdev` | `netstat` | none |
 | `get_smart_health` | `smart_scan`, `smart_<device>` | `smart_scan`, `smart_<device>` | disk device read, `CAP_SYS_RAWIO` |
@@ -56,20 +56,20 @@ macOS (`collectors/darwin`) is a development platform. It is not deployed as an 
 
 These are not part of the set and must not be added without a new security review:
 
-- Container listing through `docker ps` and `podman ps`: needs the docker socket, which is equivalent to root. The current allowlists still have them (`collector_linux.pl`, `collector_freebsd.pl`); #18 removes them. Jails (`jls`) and `nixos-container list` need no privilege and stay.
+- Container listing through `docker ps` and `podman ps`: needs the docker socket, which is equivalent to root. Removed from the allowlists in #18. Jails (`jls`) and `nixos-container list` need no privilege and stay.
 - Anything that changes state: SMART self-tests and settings (`smartctl -t`, `-s`, `-o`, `-S`, `-X`, `--set`), `zpool scrub`, `zpool clear`, `ip link set`, `ifconfig <if> <change>`, `sysctl name=value`, module loading, any mount.
 - Anything that reads secrets or user data: `dmidecode` (raw `/dev/mem`), `/etc/shadow`, home directories, process environments, logs.
 - Running a shell, an interpreter, or any path or argument that comes from input.
 
 ## Binaries, arguments and paths
 
-**Arguments are constants.** Every command line is a compile-time constant. The one exception is SMART per device: `smartctl --json -a -d <type> /dev/<device>`, where device and type come from `smartctl --scan --json`. They must pass `collector_safe_word` (`collectors/common/collector_smart.pl`: letters, digits, `_` and `,`, no leading `-`); #18 adds: the device node must exist under `/dev` and the type must be in a fixed set.
+**Arguments are constants.** Every command spec (`run(Bin, Args)`, file reads; `collectors/common/collector_run.pl`) is a compile-time constant. The one exception is SMART per device: `smartctl --json -a -d <type> /dev/<device>`, where device and type come from `smartctl --scan --json`. They must pass `collector_safe_word` (`collectors/common/collector_smart.pl`: letters, digits, `_` and `,`, no leading `-`), the device node must exist under `/dev` and the type must be in the fixed set of `collector_smart_type/1` (ATA, SCSI, SAT, NVMe, USB bridges; no RAID controller types).
 
-**Binaries by absolute path.** No `PATH` lookup. Each platform has a table name → absolute path, fixed at build time; on NixOS the derivation embeds the store paths. Binaries (all read-only uses): `uname`, `date`, `lscpu`, `lspci`, `lsblk`, `ip`, `lsmod`, `df`, `zpool`, `nixos-container`, `smartctl`, `timeout` (Linux); `uname`, `date`, `freebsd-version`, `sysctl`, `kenv`, `pciconf`, `geom`, `ifconfig`, `kldstat`, `mount`, `df`, `zpool`, `jls`, `netstat`, `iostat`, `smartctl`, `timeout` (FreeBSD).
+**Binaries by absolute path.** No `PATH` lookup. Each platform has a table name → absolute paths, candidates in order (`collector_<p>_binary/2`), fixed at build time. On NixOS the system profile `/run/current-system/sw/bin` is the fallback until the derivation embeds the store paths. Binaries (all read-only uses): `uname`, `lscpu`, `lspci`, `lsblk`, `ip`, `lsmod`, `df`, `zpool`, `nixos-container`, `smartctl` (Linux); `uname`, `date`, `freebsd-version`, `sysctl`, `kenv`, `pciconf`, `geom`, `ifconfig`, `kldstat`, `mount`, `df`, `zpool`, `jls`, `netstat`, `iostat`, `smartctl` (FreeBSD); `uname` and `date` of the common commands run before the platform is known (`collector_posix_binary/2`).
 
-**No shell.** Today the runner (`collectors/common/collector_run.pl`) passes each line to `/bin/sh -c` through `popen/3`. The lines are constants, so nothing from input reaches the shell, but the shell is unnecessary attack surface and resolves names through `PATH`. #18 executes argument vectors directly. If GNU Prolog offers no way to do that, the lines stay constants with absolute paths and a fixed environment.
+**No shell.** GNU Prolog's `popen/3` and `exec/5` run `$SHELL -c line`, with the shell named by the environment, and `spawn/3`, which takes an argument vector, cannot capture the output. The runner therefore starts programs through a small C function linked into the binary (`collectors/native/collector_spawn.c`, gplc foreign interface): `fork`, then `execve` of the absolute path with the argument vector and the fixed environment, standard input and error on `/dev/null`, standard output on a pipe. It also enforces the timeout and the output limit, so no `timeout` binary is needed.
 
-**Files are read directly, from an allowlist.** `cat`, `grep`, `tr` and `ls` of `/proc` and `/sys` are replaced by reads in Prolog. The observer reads only these paths (Linux; FreeBSD reads no files directly):
+**Files are read directly, from an allowlist.** `/proc`, `/sys` and `os-release` are read in Prolog, not with `cat`, `grep`, `tr` and `ls`. The observer reads only these paths (`collector_file_allowed/1`; a `*` never matches a name starting with a dot) (Linux; FreeBSD reads no files directly):
 
 ```text
 /etc/os-release  /usr/lib/os-release
@@ -89,16 +89,16 @@ Device nodes are opened only by `smartctl`. `board_serial` is readable by root o
 
 | Limit | Value | On violation |
 |---|---|---|
-| One command | 30 s (`smartctl`: 60 s), then `SIGKILL` after 5 s | status `timeout`, no data from it |
-| Output of one command | 4 MiB | status `oversize`, no data from it |
-| One string in the snapshot | 4096 bytes, control characters removed | truncated |
+| One command | 30 s (`smartctl`: 60 s), then `SIGTERM`, `SIGKILL` 5 s later | status `timeout`, no data from it |
+| Output of one command, one file read | 4 MiB | status `oversize`, no data from it |
+| One string in the snapshot | 4096 bytes per output line, control characters, U+2028 and U+2029 replaced by spaces | truncated (never inside a UTF-8 sequence) |
 | Whole `sam-observe` run | 300 s (`RuntimeMaxSec`) | unit killed, nothing spooled |
 | Snapshot file | 16 MiB | engine rejects the commit |
 | Commit record | 64 KiB | engine rejects the commit |
 
 - A failed operation (error, timeout, oversize, not installed, unparsable) has its status in the commit record. Its data is absent, never partial; the snapshot is still published, with `complete: false` if a required command failed (`sam-collect` exit code 1). Missing data is a finding; silence is not an option.
 - A fatal error (`sam-collect` exit code 2: no platform, time or host identity) spools nothing and is logged. The next timer run tries again.
-- `df` reads local file systems only (`df -l`): a hung network mount must not block the run. A command in uninterruptible sleep (a dying disk) cannot be killed; `RuntimeMaxSec` ends the unit, and the next run starts fresh.
+- `df` reads local file systems only (`df -l`): a hung network mount must not block the run. A command in uninterruptible sleep (a dying disk) cannot be killed: the runner leaves it behind 5 s after `SIGKILL` and records `timeout`; `RuntimeMaxSec` bounds the whole run.
 - A failed push keeps the snapshot in the spool. A newer snapshot replaces it: the spool holds one snapshot, so an unreachable server costs history, never disk space. The engine sees the gap in `seq`.
 
 ## Concurrency

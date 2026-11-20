@@ -4,39 +4,36 @@ Implements the [collector interface](../architecture/collector-interface.md) for
 
 ## Commands
 
-`Required` commands decide the exit code (see the interface document); a failed optional command is recorded and its facts are unknown.
+`Required` commands decide the exit code (see the interface document); a failed optional command is recorded and its facts are unknown. Programs run without a shell, by absolute path (`collector_linux_binary/2`: `/bin`, `/sbin` and `/usr/bin`, `/usr/sbin`, which also hold on merged-`/usr` systems; NixOS: `/run/current-system/sw/bin`), with the environment `LC_ALL=C` and a fixed `PATH`. Files are read directly by the collector, from the path allowlist of `collectors/common/collector_run.pl`; "read" below is not `cat`.
 
-| Name | Command line | Required | Provides |
+| Name | Spec | Required | Provides |
 |---|---|---|---|
-| `uname` | `uname -s; uname -r; uname -m; uname -v` | yes | kernel name, release, version, architecture |
-| `os_release` | `cat /etc/os-release \|\| cat /usr/lib/os-release` | | OS name (`PRETTY_NAME`, else `NAME`), `VERSION_ID`, `ID` |
+| `uname` | `uname -s`, `-r`, `-m`, `-v` | yes | kernel name, release, version, architecture |
+| `os_release` | read `/etc/os-release`, else `/usr/lib/os-release` | | OS name (`PRETTY_NAME`, else `NAME`), `VERSION_ID`, `ID` |
 | `cpu` | `lscpu` | yes | model, architecture, cores, threads, maximum frequency; all fields in `platform_data` |
-| `memory` | `cat /proc/meminfo` | yes | `MemTotal`, `SwapTotal` |
-| `board` | `grep -H . /sys/class/dmi/id/{board_vendor,board_name,board_serial,board_version,sys_vendor,product_name} \|\| true` | | mainboard and system identifiers (DMI) |
-| `devicetree` | `tr -d '\000' < /proc/device-tree/model \|\| true` | | board name on ARM and RISC-V, which have no DMI |
+| `memory` | read `/proc/meminfo` | yes | `MemTotal`, `SwapTotal` |
+| `board` | read `/sys/class/dmi/id/{board_vendor,board_name,board_serial,board_version,sys_vendor,product_name}` | | mainboard and system identifiers (DMI) |
+| `devicetree` | read `/proc/device-tree/model` (missing: empty) | | board name on ARM and RISC-V, which have no DMI |
 | `pci` | `lspci -mm -nn` | | PCI devices, GPU present |
-| `vram` | `grep -H . /sys/class/drm/card*/device/mem_info_vram_total \|\| true` | | GPU memory of AMD cards |
+| `vram` | read `/sys/class/drm/card*/device/mem_info_vram_total` | | GPU memory of AMD cards |
 | `disks` | `lsblk -b -d -n -P -o NAME,SIZE,ROTA,TYPE,MODEL,SERIAL,WWN,TRAN` | | physical and virtual disks |
 | `nics` | `ip -d -o link show` | | interfaces: name, state, MTU, MAC, kind of device |
 | `addrs` | `ip -o addr show` | | addresses per interface |
-| `nic_speed` | `grep -H . /sys/class/net/*/speed \|\| true` | | link speed in Mbit/s |
-| `nic_wireless` | `ls -d /sys/class/net/*/wireless \|\| true` | | which interfaces are Wi-Fi |
+| `nic_speed` | read `/sys/class/net/*/speed` | | link speed in Mbit/s |
+| `nic_wireless` | list `/sys/class/net/*/wireless` | | which interfaces are Wi-Fi |
 | `modules` | `lsmod` | | loaded kernel modules |
-| `mounts` | `cat /proc/mounts` | | local filesystems |
-| `df` | `df -kP` | | size and usage of the mounted filesystems |
+| `mounts` | read `/proc/mounts` | | local filesystems |
+| `df` | `df -k -P -l` | | size and usage of the local filesystems (`-l`: a hung network mount cannot block the run) |
 | `zpool` | `zpool list -H -p -o name,size,allocated,free,health` | | ZFS pools |
-| `docker` | `docker ps -a --format '{{.ID}}\|{{.Names}}\|{{.Image}}\|{{.State}}'` | | docker containers |
-| `podman` | the same with `podman` | | podman containers |
 | `nixos_container` | `nixos-container list` | | NixOS containers (names only) |
 
-The `|| true` on the commands that read optional files means a missing file gives empty output, which is "not reported", not an error. Commands that are not installed give status 127 (`not_found`).
+A glob file read (`*`) gives the lines as `path:content`, the format of `grep -H .`; a file that is missing or cannot be read is skipped, which is "not reported", not an error. Programs that are not installed give status 127 (`not_found`). Every program has a timeout (30 s, `smartctl` 60 s, then `SIGKILL` 5 s after `SIGTERM`: `timeout`) and an output limit (4 MiB: `oversize`); either gives no data. Docker and podman containers are not listed: the docker socket is root-equivalent (docs/security/remote-observer.md#excluded-operations).
 
 ## Privileges
 
 All commands work for an unprivileged user, with these limits:
 
 - `board_serial` (`/sys/class/dmi/id/board_serial`) is readable by root only. Without root it is unknown.
-- `docker` and `podman` need access to the daemon socket or rootless podman; without it the command fails and `container_count` is unknown.
 - `lspci` and `lsblk` print less (for example no serial numbers of some devices) without root on some systems; what is missing is unknown.
 
 ## What is derived
@@ -78,11 +75,12 @@ Not 32-bit safe: the Prolog model of ticket #5 (`kb_epoch/2` computes Unix secon
 
 | Command | Metrics |
 |---|---|
-| `cat /proc/loadavg` | `load_average_1m`, `_5m`, `_15m` |
-| `cat /proc/uptime` | `uptime_seconds` |
-| `grep -H . /sys/class/thermal/thermal_zone*/type .../temp /sys/class/hwmon/hwmon*/name .../temp*_input` | `cpu_temperature`, `board_temperature` |
-| `cat /proc/net/dev` | `net_rx_bytes`, `net_tx_bytes`, `net_rx_errors`, `net_tx_errors`, `net_rx_dropped`, `net_tx_dropped` |
-| `cat /proc/diskstats` | `disk_read_bytes`, `disk_write_bytes`, `disk_io_busy_ms` |
+| read `/proc/loadavg` | `load_average_1m`, `_5m`, `_15m` |
+| read `/proc/uptime` | `uptime_seconds` |
+| read `/sys/class/thermal/thermal_zone*/{type,temp}`, `/sys/class/hwmon/hwmon*/{name,temp*_input}` | `cpu_temperature`, `board_temperature` |
+| read `/proc/net/dev` | `net_rx_bytes`, `net_tx_bytes`, `net_rx_errors`, `net_tx_errors`, `net_rx_dropped`, `net_tx_dropped` |
+| read `/proc/diskstats` | `disk_read_bytes`, `disk_write_bytes`, `disk_io_busy_ms` |
+| read `/proc/meminfo` | `memory_available_bytes` (`MemAvailable`), `swap_used_bytes` (`SwapTotal` - `SwapFree`) |
 | `smartctl --scan --json`, `smartctl --json -a -d TYPE /dev/DEV` | SMART, see [smartmontools.md](smartmontools.md) |
 
 Temperature sensors are classified by the chip name: `coretemp`, `k10temp`, `zenpower`, `x86_pkg_temp`, `cpu_thermal`, `soc_thermal` and similar are the CPU; `acpitz`, `pch_*`, `nct*`, `it87` and similar the mainboard. Other chips (nvme, wifi, gpu, battery) are ignored; the disk temperature comes from smartctl. The maximum of each class is reported. Readings outside -100 to 250 °C are dropped. Sectors in `/proc/diskstats` are 512 bytes. Parsers checked against real `/proc` output of Debian, NixOS, Armbian, Bianbu (riscv64) and Ubuntu (armv7) hosts.

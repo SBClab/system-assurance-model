@@ -4,11 +4,20 @@
 % engine is developed. It reports the OS, kernel, processor, memory and network
 % interfaces. Everything else is `unknown` ("not collected on darwin"), never absent.
 
-collector_darwin_command(uname, 'uname -s; uname -r; uname -m; uname -v', required).
-collector_darwin_command(sw_vers, 'sw_vers', optional).
-collector_darwin_command(sysctl, 'sysctl -i hw.model hw.machine machdep.cpu.brand_string hw.physicalcpu hw.logicalcpu hw.memsize', required).
-collector_darwin_command(nics, 'ifconfig -a', optional).
-collector_darwin_command(ports, 'networksetup -listallhardwareports', optional).
+collector_darwin_command(uname, seq([run(uname, ['-s']), run(uname, ['-r']), run(uname, ['-m']), run(uname, ['-v'])]), required).
+collector_darwin_command(sw_vers, run(sw_vers, []), optional).
+collector_darwin_command(sysctl, run(sysctl, ['-i', 'hw.model', 'hw.machine', 'machdep.cpu.brand_string', 'hw.physicalcpu', 'hw.logicalcpu', 'hw.memsize']), required).
+collector_darwin_command(nics, run(ifconfig, ['-a']), optional).
+collector_darwin_command(ports, run(networksetup, ['-listallhardwareports']), optional).
+
+collector_darwin_binary(uname, '/usr/bin/uname').
+collector_darwin_binary(date, '/bin/date').
+collector_darwin_binary(sw_vers, '/usr/bin/sw_vers').
+collector_darwin_binary(sysctl, '/usr/sbin/sysctl').
+collector_darwin_binary(ifconfig, '/sbin/ifconfig').
+collector_darwin_binary(networksetup, '/usr/sbin/networksetup').
+collector_darwin_binary(smartctl, '/opt/homebrew/sbin/smartctl').
+collector_darwin_binary(smartctl, '/usr/local/sbin/smartctl').
 
 collector_darwin_key_source(os_name, sw_vers).
 collector_darwin_key_source(os_version, sw_vers).
@@ -61,7 +70,7 @@ collector_darwin_port_lines([L|T], Port, Items) :-
     ).
 
 % telemetry (issue #7): load and uptime only; see docs/collectors/macos.md
-collector_darwin_telemetry_command(uptime_load, 'sysctl vm.loadavg kern.boottime; date -u +%s').
+collector_darwin_telemetry_command(uptime_load, seq([run(sysctl, ['vm.loadavg', 'kern.boottime']), run(date, ['-u', '+%s'])])).
 
 collector_darwin_metric_source(load_average_1m, uptime_load).
 collector_darwin_metric_source(load_average_5m, uptime_load).

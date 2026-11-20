@@ -4,23 +4,22 @@ Implements the [collector interface](../architecture/collector-interface.md) for
 
 ## Commands
 
-| Name | Command line | Required | Provides |
+| Name | Spec | Required | Provides |
 |---|---|---|---|
-| `uname` | `uname -s; uname -r; uname -m; uname -v` | yes | kernel name, release, version, architecture |
+| `uname` | `uname -s`, `-r`, `-m`, `-v` | yes | kernel name, release, version, architecture |
 | `os_version` | `freebsd-version -ku` | | OS name (`FreeBSD`), userland version, installed kernel version |
 | `sysctl` | `sysctl -i hw.model hw.machine hw.machine_arch hw.ncpu hw.clockrate hw.physmem hw.realmem kern.smp.cores kern.smp.threads_per_core vm.swap_total` | yes | processor model, cores, threads, memory, swap |
-| `board` | `kenv \| grep '^smbios\.' \|\| true` | | mainboard and system identifiers (SMBIOS) |
+| `board` | `kenv`, only the lines `smbios.*` (no other loader variable is kept) | | mainboard and system identifiers (SMBIOS) |
 | `pci` | `pciconf -lv` | | PCI devices, GPU present |
 | `disks` | `geom disk list` | | disks: size, model, serial, rotation |
 | `nics` | `ifconfig -a` | | interfaces: state, MTU, MAC, addresses, media, groups |
 | `modules` | `kldstat` | | loaded kernel modules |
 | `mounts` | `mount -p` | | local filesystems |
-| `df` | `df -kP` | | size and usage of the mounted filesystems |
+| `df` | `df -k -P -l` | | size and usage of the local filesystems |
 | `zpool` | `zpool list -H -p -o name,size,allocated,free,health` | | ZFS pools |
 | `jails` | `jls -n jid name path` | | running jails |
-| `podman` | `podman ps -a --format '{{.ID}}\|{{.Names}}\|{{.Image}}\|{{.State}}'` | | podman containers |
 
-`sysctl -i` ignores a name the kernel does not know instead of failing, so older and newer releases give what they have.
+`sysctl -i` ignores a name the kernel does not know instead of failing, so older and newer releases give what they have. Programs run without a shell, by absolute path (`collector_freebsd_binary/2`: the base system, `smartctl` from `/usr/local/sbin`), with `LC_ALL=C` and a fixed `PATH`, a timeout and an output limit (see [linux.md](linux.md#commands)). Podman containers are not listed (#18: the socket is root-equivalent).
 
 ## Evaluation of the commands in the ticket
 
@@ -48,7 +47,7 @@ Per-DIMM data, per-sensor temperatures, bhyve virtual machines, `vm-bhyve` and `
 
 ## Requirements
 
-Base system tools only, plus `zpool` (OpenZFS) and `podman` where installed. Developed against FreeBSD 14.3.
+Base system tools only, plus `zpool` (OpenZFS) and `smartctl` (smartmontools) where installed. Developed against FreeBSD 14.3.
 
 ## Verified on
 
@@ -62,10 +61,11 @@ The collector itself has **not been compiled or run natively on FreeBSD** by the
 
 | Command | Metrics |
 |---|---|
-| `sysctl vm.loadavg kern.boottime; date -u +%s` | `load_average_*`, `uptime_seconds` (now minus boot time) |
-| `sysctl dev.cpu hw.acpi.thermal \| grep temperature` | `cpu_temperature` (`dev.cpu.N.temperature`, maximum), `board_temperature` (ACPI thermal zones; absent on many machines: unknown) |
+| `sysctl vm.loadavg kern.boottime`, `date -u +%s` | `load_average_*`, `uptime_seconds` (now minus boot time) |
+| `sysctl -i dev.cpu hw.acpi.thermal` (the `*.temperature` lines) | `cpu_temperature` (`dev.cpu.N.temperature`, maximum), `board_temperature` (ACPI thermal zones; absent on many machines: unknown) |
 | `netstat -ibn` | `net_rx_bytes`, `net_tx_bytes`, `net_rx_errors`, `net_tx_errors`, `net_rx_dropped` (the `<Link#N>` rows; counters are read from the end of the row because some interfaces have no address column; a `*` after the name, meaning down, is dropped) |
 | `iostat -x -I` | `disk_read_bytes`, `disk_write_bytes` (kilobytes since boot times 1024), `disk_io_busy_ms` (seconds busy times 1000) |
+| `sysctl -i hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count` | `memory_available_bytes` (free plus inactive pages); `swap_used_bytes` is not collected (unknown) |
 | `smartctl --scan --json`, `smartctl --json -a -d TYPE /dev/DEV` | SMART, see [smartmontools.md](smartmontools.md) |
 
 `smartctl` is in the `smartmontools` package (`/usr/local/sbin`) and needs root. No transmit-drop counter is available from `netstat -ibn`. Parsers checked against real FreeBSD 14.3 output.

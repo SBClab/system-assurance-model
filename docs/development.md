@@ -67,11 +67,11 @@ The equivalent without make:
 
 ```sh
 export PLLIB=/home/user/lib/gprolog    # adjust outside the image
-make build-data && gplc -o build/check scripts/check.pl \
+make build-data && gplc -o build/check scripts/check.pl collectors/native/*.pl collectors/native/*.c \
   $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a && build/check
 ```
 
-`scripts/check.pl` compiles every source under `src/` and `prolog/` with `gplc -c` (this is the lint step: GNU Prolog has no formatter or linter), then loads the sources and runs all tests. It exits non-zero on any lint failure, test failure or error. Tests run failure-driven (one `forall`), so each test's heap is reclaimed; a plain recursive loop exhausted the default stacks and appeared to hang once the suite grew. CI runs the same command. The libraries are linked explicitly; `check.pl` holds a never-called reference to them so `gplc` pulls them in although the sources are consulted at run time.
+`scripts/check.pl` compiles every source under `src/` and `prolog/` with `gplc -c` (this is the lint step: GNU Prolog has no formatter or linter), then loads the sources and runs all tests. It exits non-zero on any lint failure, test failure or error. Tests run failure-driven (one `forall`), so each test's heap is reclaimed; a plain recursive loop exhausted the default stacks and appeared to hang once the suite grew. CI runs the same command. The libraries are linked explicitly; `check.pl` holds a never-called reference to them so `gplc` pulls them in although the sources are consulted at run time. The collector's C runner (`collectors/native/`) is linked, not consulted: its `foreign/1` declaration only works compiled, so that directory is not in the source list of `check.pl`.
 
 ## Build the CLI
 
@@ -96,7 +96,7 @@ In the container:
 ```sh
 docker run --rm -v "$PWD:/w" -w /w -e PLLIB=/home/user/lib/gprolog \
   --entrypoint sh ghcr.io/codiepp/prolog-utilities:latest \
-  -c 'mkdir -p build && gplc -o build/check scripts/check.pl $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a && build/check'
+  -c 'mkdir -p build && gplc -o build/check scripts/check.pl collectors/native/*.pl collectors/native/*.c $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a && build/check'
 ```
 
 ## Build the collector
@@ -104,14 +104,14 @@ docker run --rm -v "$PWD:/w" -w /w -e PLLIB=/home/user/lib/gprolog \
 `make collect` builds `build/sam-collect`, the hardware inventory collector ([architecture/collector-interface.md](architecture/collector-interface.md)); without make:
 
 ```sh
-make build-data && gplc -o build/sam-collect scripts/collect_main.pl src/*.pl prolog/generic/*.pl build/sam_build_data.pl collectors/*/*.pl \
+make build-data && gplc -o build/sam-collect scripts/collect_main.pl src/*.pl prolog/generic/*.pl build/sam_build_data.pl collectors/*/*.pl collectors/native/*.c \
   $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a
 build/sam-collect > snapshot.json && build/sam validate model snapshot.json
 ```
 
 It links the same schema and validator as `sam`, so a binary needs nothing but the system's own tools at run time. One binary per platform: build it on (or for) every operating system and architecture you collect on. `make collect-test` checks the result; run it after building on a new platform (FreeBSD, Linux on arm64, riscv64 or armv7, macOS).
 
-Build requirements per platform: GNU Prolog 1.5 or later (`gplc`) and the two libraries. Debian 13 and Ubuntu 24.04 have no GNU Prolog package for arm64 and riscv64 and an old one for amd64; build it from the source tarball as `ci/install-deps.sh` of prolog-utilities does. On 32-bit ARM, GNU Prolog 1.5.0 does not build in a Debian 13 container (`gplc` crashes in `Fd2C`); see the status in [collectors/linux.md](collectors/linux.md).
+Build requirements per platform: GNU Prolog 1.5 or later (`gplc`), the C compiler it uses (`gcc` or `cc`; `gplc` compiles `collectors/native/collector_spawn.c` with it) and the two libraries. Debian 13 and Ubuntu 24.04 have no GNU Prolog package for arm64 and riscv64 and an old one for amd64; build it from the source tarball as `ci/install-deps.sh` of prolog-utilities does. On 32-bit ARM, GNU Prolog 1.5.0 does not build in a Debian 13 container (`gplc` crashes in `Fd2C`); see the status in [collectors/linux.md](collectors/linux.md).
 
 Both libraries can be built without SWI-Prolog: `make -C pl_toolbox libpltoolbox-$(uname -s).a` and `make -C pl_regexp libplregexp-$(uname -s).a` in the prolog-utilities tree.
 

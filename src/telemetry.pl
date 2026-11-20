@@ -39,6 +39,10 @@ telemetry_metric(load_average_5m, host, load, number, gauge).
 telemetry_metric(load_average_15m, host, load, number, gauge).
 telemetry_metric(uptime_seconds, host, seconds, integer, gauge).
 
+% memory (/proc/meminfo, FreeBSD vm.stats)
+telemetry_metric(memory_available_bytes, memory, bytes, integer, gauge).
+telemetry_metric(swap_used_bytes, memory, bytes, integer, gauge).
+
 % network interface counters
 telemetry_metric(net_rx_bytes, network_interface, bytes, integer, counter).
 telemetry_metric(net_tx_bytes, network_interface, bytes, integer, counter).

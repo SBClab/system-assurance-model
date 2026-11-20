@@ -3,29 +3,43 @@
 % Implements the collector interface of collectors/common/collector.pl. Every
 % command is read-only. Commands whose absence is normal (no ZFS, no container
 % runtime, no PCI bus on a small ARM board) are optional; a missing command
-% becomes unknown facts and an entry in `collection_errors`, never a guess.
+% becomes unknown facts and an entry in `collection_errors`, never a guess. Files of
+% /proc and /sys are read directly (collector_run.pl), not through cat, grep, tr or ls.
 
-% collector_linux_command(?Name, ?Line, ?Required)
-collector_linux_command(uname, 'uname -s; uname -r; uname -m; uname -v', required).
-collector_linux_command(os_release, 'cat /etc/os-release || cat /usr/lib/os-release', optional).
-collector_linux_command(cpu, 'lscpu', required).
-collector_linux_command(memory, 'cat /proc/meminfo', required).
-collector_linux_command(board, 'grep -H . /sys/class/dmi/id/board_vendor /sys/class/dmi/id/board_name /sys/class/dmi/id/board_serial /sys/class/dmi/id/board_version /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name || true', optional).
-collector_linux_command(devicetree, 'tr -d ''\\000'' < /proc/device-tree/model || true', optional).
-collector_linux_command(pci, 'lspci -mm -nn', optional).
-collector_linux_command(vram, 'grep -H . /sys/class/drm/card*/device/mem_info_vram_total || true', optional).
-collector_linux_command(disks, 'lsblk -b -d -n -P -o NAME,SIZE,ROTA,TYPE,MODEL,SERIAL,WWN,TRAN', optional).
-collector_linux_command(nics, 'ip -d -o link show', optional).
-collector_linux_command(addrs, 'ip -o addr show', optional).
-collector_linux_command(nic_speed, 'grep -H . /sys/class/net/*/speed || true', optional).
-collector_linux_command(nic_wireless, 'ls -d /sys/class/net/*/wireless || true', optional).
-collector_linux_command(modules, 'lsmod', optional).
-collector_linux_command(mounts, 'cat /proc/mounts', optional).
-collector_linux_command(df, 'df -kP', optional).
-collector_linux_command(zpool, 'zpool list -H -p -o name,size,allocated,free,health', optional).
-collector_linux_command(docker, 'docker ps -a --format ''{{.ID}}|{{.Names}}|{{.Image}}|{{.State}}''', optional).
-collector_linux_command(podman, 'podman ps -a --format ''{{.ID}}|{{.Names}}|{{.Image}}|{{.State}}''', optional).
-collector_linux_command(nixos_container, 'nixos-container list', optional).
+% collector_linux_command(?Name, ?Spec, ?Required)
+collector_linux_command(uname, seq([run(uname, ['-s']), run(uname, ['-r']), run(uname, ['-m']), run(uname, ['-v'])]), required).
+collector_linux_command(os_release, read(['/etc/os-release', '/usr/lib/os-release']), optional).
+collector_linux_command(cpu, run(lscpu, []), required).
+collector_linux_command(memory, read(['/proc/meminfo']), required).
+collector_linux_command(board, files(['/sys/class/dmi/id/board_vendor', '/sys/class/dmi/id/board_name', '/sys/class/dmi/id/board_serial', '/sys/class/dmi/id/board_version', '/sys/class/dmi/id/sys_vendor', '/sys/class/dmi/id/product_name']), optional).
+collector_linux_command(devicetree, opt(read(['/proc/device-tree/model'])), optional).
+collector_linux_command(pci, run(lspci, ['-mm', '-nn']), optional).
+collector_linux_command(vram, files(['/sys/class/drm/card*/device/mem_info_vram_total']), optional).
+collector_linux_command(disks, run(lsblk, ['-b', '-d', '-n', '-P', '-o', 'NAME,SIZE,ROTA,TYPE,MODEL,SERIAL,WWN,TRAN']), optional).
+collector_linux_command(nics, run(ip, ['-d', '-o', link, show]), optional).
+collector_linux_command(addrs, run(ip, ['-o', addr, show]), optional).
+collector_linux_command(nic_speed, files(['/sys/class/net/*/speed']), optional).
+collector_linux_command(nic_wireless, exists(['/sys/class/net/*/wireless']), optional).
+collector_linux_command(modules, run(lsmod, []), optional).
+collector_linux_command(mounts, read(['/proc/mounts']), optional).
+collector_linux_command(df, run(df, ['-k', '-P', '-l']), optional).
+collector_linux_command(zpool, run(zpool, [list, '-H', '-p', '-o', 'name,size,allocated,free,health']), optional).
+collector_linux_command(nixos_container, run('nixos-container', [list]), optional).
+
+% collector_linux_binary(?Bin, ?Path): candidates in order. The historic locations
+% (/bin, /sbin) also exist on merged-/usr systems, where they are links into /usr.
+collector_linux_binary(uname, '/bin/uname').
+collector_linux_binary(lscpu, '/usr/bin/lscpu').
+collector_linux_binary(lspci, '/usr/bin/lspci').
+collector_linux_binary(lsblk, '/bin/lsblk').
+collector_linux_binary(ip, '/bin/ip').
+collector_linux_binary(ip, '/sbin/ip').
+collector_linux_binary(lsmod, '/bin/lsmod').
+collector_linux_binary(lsmod, '/sbin/lsmod').
+collector_linux_binary(df, '/bin/df').
+collector_linux_binary(zpool, '/sbin/zpool').
+collector_linux_binary('nixos-container', '/run/current-system/sw/bin/nixos-container').
+collector_linux_binary(smartctl, '/usr/sbin/smartctl').
 
 % collector_linux_key_source(?Key, ?Name): the command that provides a host attribute
 collector_linux_key_source(os_name, os_release).
@@ -48,7 +62,7 @@ collector_linux_category(disk, [disks]).
 collector_linux_category(network_interface, [nics]).
 collector_linux_category(zfs_pool, [zpool]).
 collector_linux_category(filesystem, [mounts]).
-collector_linux_category(container, [docker, podman, nixos_container]).
+collector_linux_category(container, [nixos_container]).
 
 % collector_linux_parse(+Name, +Text, -Items): pure
 collector_linux_parse(uname, T, I) :- collector_posix_uname(T, I).
@@ -68,14 +82,13 @@ collector_linux_parse(modules, T, I) :- collector_linux_modules(T, I).
 collector_linux_parse(mounts, T, I) :- collector_posix_mounts(T, I).
 collector_linux_parse(df, T, I) :- collector_posix_df(T, I).
 collector_linux_parse(zpool, T, I) :- collector_posix_zpool(T, I).
-collector_linux_parse(docker, T, I) :- collector_posix_containers(docker, T, I).
-collector_linux_parse(podman, T, I) :- collector_posix_containers(podman, T, I).
 collector_linux_parse(nixos_container, T, I) :- collector_posix_nixos_containers(T, I).
 collector_linux_parse(loadavg, T, I) :- collector_linux_loadavg(T, I).
 collector_linux_parse(uptime, T, I) :- collector_linux_uptime(T, I).
 collector_linux_parse(temps, T, I) :- collector_linux_temps(T, I).
 collector_linux_parse(netdev, T, I) :- collector_linux_netdev(T, I).
 collector_linux_parse(diskstats, T, I) :- collector_linux_diskstats(T, I).
+collector_linux_parse(meminfo, T, I) :- collector_linux_meminfo(T, I).
 
 % --- OS -------------------------------------------------------------------------
 
@@ -393,12 +406,13 @@ collector_linux_modules([Header|Rows], [host(kernel_modules, Sorted)]) :-
 
 % --- telemetry (issue #7), only with --telemetry ----------------------------------------
 
-% collector_linux_telemetry_command(?Name, ?Line)
-collector_linux_telemetry_command(loadavg, 'cat /proc/loadavg').
-collector_linux_telemetry_command(uptime, 'cat /proc/uptime').
-collector_linux_telemetry_command(temps, 'grep -H . /sys/class/thermal/thermal_zone*/type /sys/class/thermal/thermal_zone*/temp /sys/class/hwmon/hwmon*/name /sys/class/hwmon/hwmon*/temp*_input || true').
-collector_linux_telemetry_command(netdev, 'cat /proc/net/dev').
-collector_linux_telemetry_command(diskstats, 'cat /proc/diskstats').
+% collector_linux_telemetry_command(?Name, ?Spec)
+collector_linux_telemetry_command(loadavg, read(['/proc/loadavg'])).
+collector_linux_telemetry_command(uptime, read(['/proc/uptime'])).
+collector_linux_telemetry_command(temps, files(['/sys/class/thermal/thermal_zone*/type', '/sys/class/thermal/thermal_zone*/temp', '/sys/class/hwmon/hwmon*/name', '/sys/class/hwmon/hwmon*/temp*_input'])).
+collector_linux_telemetry_command(netdev, read(['/proc/net/dev'])).
+collector_linux_telemetry_command(diskstats, read(['/proc/diskstats'])).
+collector_linux_telemetry_command(meminfo, read(['/proc/meminfo'])).
 
 
 % metric to the command that provides it (for the reason of an unknown observation)
@@ -410,6 +424,8 @@ collector_linux_metric_source(cpu_temperature, temps).
 collector_linux_metric_source(board_temperature, temps).
 collector_linux_metric_source(net_rx_bytes, netdev).
 collector_linux_metric_source(net_tx_bytes, netdev).
+collector_linux_metric_source(memory_available_bytes, meminfo).
+collector_linux_metric_source(swap_used_bytes, meminfo).
 
 % collector_linux_smart_alias(+Dev, +Disk): smartctl device Dev reports on inventory disk Disk.
 % An NVMe controller (nvme0) reports on all its namespaces (nvme0n1, nvme0n2).

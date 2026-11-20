@@ -35,23 +35,25 @@ allowlist ──▶ runner ──▶ parser ──▶ items ──▶ normalizer
 | File | Responsibility |
 |---|---|
 | `collectors/common/collector.pl` | The common logic: detect the platform, run the allowlist, parse, record failures |
-| `collectors/common/collector_run.pl` | Runners: `real`, `fixture(Dir)`, `capture(Dir)` |
+| `collectors/common/collector_run.pl` | Command specs, the file allowlist, limits; runners `real`, `fixture(Dir)`, `capture(Dir)` |
+| `collectors/native/collector_spawn.c` | Runs one program without a shell: absolute path, fixed environment, timeout, output limit (linked through the gplc foreign interface) |
 | `collectors/common/collector_normalize.pl` | Items to entities, relationships and facts; unknown facts and their reasons |
-| `collectors/common/collector_text.pl`, `_posix.pl`, `_bsd.pl` | Text tools; parsers shared by platforms (`uname`, mounts, `df`, `zpool`, containers; `sysctl` and `ifconfig` for the BSD family) |
+| `collectors/common/collector_text.pl`, `_posix.pl`, `_bsd.pl` | Text tools; parsers shared by platforms (`uname`, mounts, `df`, `zpool`, NixOS containers; `sysctl` and `ifconfig` for the BSD family) |
 | `collectors/common/collector_json.pl`, `collector_cli.pl` | Streaming JSON output; the command line |
 | `collectors/linux/`, `collectors/freebsd/`, `collectors/darwin/` | Per platform: the allowlist and the parsers |
 | `scripts/collect_main.pl` | Entry point of the binary |
 
-A platform `<p>` (`linux`, `freebsd`, `darwin`) provides four predicates, prefixed `collector_<p>_`:
+A platform `<p>` (`linux`, `freebsd`, `darwin`) provides five predicates, prefixed `collector_<p>_`:
 
 | Predicate | Meaning |
 |---|---|
-| `command(?Name, ?Line, ?Required)` | The allowlist: a read-only command line and whether the run needs it (`required`) or can do without (`optional`) |
+| `command(?Name, ?Spec, ?Required)` | The allowlist: a read-only command spec (`run(Bin, Args)`, a file read, a sequence; `collector_run.pl`) and whether the run needs it (`required`) or can do without (`optional`) |
+| `binary(?Bin, ?Path)` | The absolute path of each program of the specs, candidates in order; no `PATH` lookup |
 | `parse(+Name, +Lines, -Items)` | A **pure** function from the output of one command (a list of line atoms) to items. No I/O, so tests feed it captured output |
 | `key_source(?Key, ?Name)` | Which command provides a host attribute; used to word the reason when it is unknown |
 | `category(?Category, ?Names)` | Which commands enumerate a category (disks, network interfaces, ZFS pools, filesystems, containers) |
 
-Adding a platform means writing these four and adding its name to `collector_platform/2`. Nothing else changes.
+Adding a platform means writing these five and adding its name to `collector_platform/2`. Nothing else changes.
 
 ### Items
 
@@ -68,7 +70,7 @@ Parsers return `host(Key, Value)`, `cpu(Props)`, `memory(Props)`, `disk(Name, Pr
 | `network_interface` | `network_interface:<host>.<name>` | `hosted_by` host |
 | `storage` (ZFS pool) | `storage:<host>.<pool>` | `hosted_by` host |
 | `storage` (filesystem) | `storage:<host>.fs-<mountpoint>`; `/` is `fs-root`, `/var/log` is `fs-var-log` | `hosted_by` host |
-| `service` (container) | `service:<host>.<runtime>-<name>`, for example `jail-web`, `docker-db` | `runs_on` host |
+| `service` (container) | `service:<host>.<runtime>-<name>`, for example `jail-web`, `nixos-container-db` | `runs_on` host |
 
 Everything is `observed` with source `collector:<platform>`, the collection time as timestamp and the command line(s) as provenance. Inventory facts carry no `collection_interval_s`: they are not periodic, so the engine never calls them stale (see [prolog-model.md](prolog-model.md)).
 
@@ -87,7 +89,7 @@ Names are the same on every platform; a platform that cannot provide one reports
 | network_interface | `kind` (`ethernet`, `wifi`, `vpn`, `bridge`, `virtual`, `tunnel`, `loopback`, `other`), `mac`, `state`, `mtu`, `speed_mbps`, `addresses`, `platform_data` |
 | storage, ZFS pool | `kind` = `zfs-pool`, `size_bytes`, `allocated_bytes`, `free_bytes`, `pool_state` |
 | storage, filesystem | `device`, `fstype`, `options`, `mountpoints`, `size_bytes`, `used_bytes`, `available_bytes` |
-| service, container | `runtime` (`docker`, `podman`, `nixos-container`, `jail`), `container_id`, `container_name`, `image`, `state`, `path` |
+| service, container | `runtime` (`nixos-container`, `jail`), `container_id`, `container_name`, `image`, `state`, `path` |
 
 Sizes are exact bytes. `platform_data` keeps the original platform-specific data that normalization would lose (every `lscpu` field, the `geom` provider fields, the `ifconfig` flags and groups, the kernel's link type). The canonical fields are the common subset; consumers that need more read `platform_data`.
 
@@ -98,16 +100,18 @@ Sizes are exact bytes. `platform_data` keeps the original platform-specific data
 - **A command that fails provides nothing.** If it exits with a non-zero status, its output is not parsed, so a half-written or empty output can never read as "no GPU", "no disks" or "no modules".
 - **Unknown, with the reason.** A host attribute or an expected component attribute that the run did not obtain is an `unknown` fact (no value) whose provenance says why: `lspci -mm -nn: not_found, command not found (exit status 127)` or `not reported by lscpu`, or `not collected on darwin`.
 - **Counts distinguish "none" from "do not know".** `disk_count` is an observed `0` if the enumerating command ran and found nothing, and an unknown fact if no command of the category ran. Entities that could not be enumerated are not invented.
-- **Errors are data.** Every failed command appears in the host fact `collection_errors` (command, kind, detail), with kinds `not_found`, `failed` and `unparsable`, and on standard error.
+- **Errors are data.** Every failed command appears in the host fact `collection_errors` (command, kind, detail), with kinds `not_found`, `failed`, `timeout`, `oversize` and `unparsable`, and on standard error.
 - **Required and optional.** Only a failure of a required command changes the exit code. ZFS, container runtimes, a PCI bus or DMI are optional: a machine without them is normal, but the gap is still recorded.
 
 ## Read-only guarantee
 
-- Every command line is fixed in the source (the allowlist). No input, host name or command output is ever put into a command line.
-- `tests/test_collector_pipeline.pl` checks that every allowlisted program is on a list of read-only programs and that no line contains a write redirection, command substitution or `sudo`.
-- Commands run with standard input closed and standard error discarded. The collector opens no network connection of its own and changes no configuration. `docker ps` and `podman ps` only list containers.
+- Every command spec is fixed in the source (the allowlist). No input, host name or command output is ever put into an argument; the one exception, the device and type of `smartctl -d TYPE /dev/DEV`, come from `smartctl --scan` and must be a safe word, an existing node under `/dev` and a type of a fixed set (`collector_smart.pl`).
+- No shell. GNU Prolog's `popen/3` and `exec/5` run `$SHELL -c` (the shell named by the environment), so programs are started by `collectors/native/collector_spawn.c`: `execve` with the absolute path of the platform's binary table, the environment `LC_ALL=C` and a fixed `PATH` only, standard input and error on `/dev/null`.
+- Files of `/proc`, `/sys` and `/etc/os-release` are read by the collector itself, only paths of `collector_file_allowed/1`; a `*` never matches a name starting with a dot.
+- Limits: 30 s per program (`smartctl` 60 s; `SIGTERM`, then `SIGKILL` after 5 s), 4 MiB of output per program or file, 4096 bytes per line (one string in the snapshot). A program killed by a limit gives no data.
+- `tests/test_collector_pipeline.pl` holds the golden list of every spec (a change needs a security review), checks that no spec has a state-changing argument (SMART tests and settings, `zpool scrub`, `ip ... set`, `sysctl name=value`, ...) and that every program has an absolute path.
+- The collector opens no network connection of its own and changes no configuration. Docker and podman containers are not listed: their sockets are root-equivalent.
 - `--capture DIR` writes only into `DIR`.
-- There is no timeout on a command: a hung container daemon blocks `docker ps` and with it the collector. Use the operating system's `timeout` around the whole run where that matters.
 
 ## Platform differences
 
@@ -120,7 +124,7 @@ Sizes are exact bytes. `platform_data` keeps the original platform-specific data
 | mainboard | DMI, or the device tree on ARM and RISC-V | SMBIOS through `kenv` | not collected |
 | GPU memory | AMD only (`mem_info_vram_total`) | not collected | not collected |
 | kernel modules | `lsmod` | `kldstat` | not collected |
-| containers | docker, podman, nixos-container | jails, podman | not collected |
+| containers | nixos-container | jails | not collected |
 
 The tables in the platform documents list every command and its limits.
 

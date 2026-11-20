@@ -78,3 +78,14 @@ collector_diskstat_item(Name, Ws, obs(disk(Name), disk_write_bytes, B)) :-
     nth(10, Ws, W), collector_number(W, S), collector_mul(S, 512, B).
 collector_diskstat_item(Name, Ws, obs(disk(Name), disk_io_busy_ms, V)) :-
     nth(13, Ws, W), collector_number(W, V0), collector_to_int(V0, V).
+
+% /proc/meminfo: MemAvailable (the kernel's estimate of memory available without
+% swapping) and swap in use, SwapTotal - SwapFree
+collector_linux_meminfo(Lines, Items) :-
+    findall(K-V, ( member(L, Lines), collector_kv(L, 58, K, V) ), Pairs),
+    findall(obs(memory, Metric, B),
+            ( Metric = memory_available_bytes, memberchk('MemAvailable'-A, Pairs), collector_kb_bytes(A, B)
+            ; Metric = swap_used_bytes, memberchk('SwapTotal'-T, Pairs), memberchk('SwapFree'-F, Pairs),
+              collector_kb_bytes(T, TB), collector_kb_bytes(F, FB), B0 is TB - FB, collector_to_int(B0, B) ),
+            Items),
+    Items \== [].

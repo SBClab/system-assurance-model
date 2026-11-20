@@ -4,20 +4,37 @@
 % command is read-only. FreeBSD reports cores as a system total and has no socket
 % count, so there is one cpu entity for all processors.
 
-% collector_freebsd_command(?Name, ?Line, ?Required)
-collector_freebsd_command(uname, 'uname -s; uname -r; uname -m; uname -v', required).
-collector_freebsd_command(os_version, 'freebsd-version -ku', optional).
-collector_freebsd_command(sysctl, 'sysctl -i hw.model hw.machine hw.machine_arch hw.ncpu hw.clockrate hw.physmem hw.realmem kern.smp.cores kern.smp.threads_per_core vm.swap_total', required).
-collector_freebsd_command(board, 'kenv | grep ''^smbios\\.'' || true', optional).
-collector_freebsd_command(pci, 'pciconf -lv', optional).
-collector_freebsd_command(disks, 'geom disk list', optional).
-collector_freebsd_command(nics, 'ifconfig -a', optional).
-collector_freebsd_command(modules, 'kldstat', optional).
-collector_freebsd_command(mounts, 'mount -p', optional).
-collector_freebsd_command(df, 'df -kP', optional).
-collector_freebsd_command(zpool, 'zpool list -H -p -o name,size,allocated,free,health', optional).
-collector_freebsd_command(jails, 'jls -n jid name path', optional).
-collector_freebsd_command(podman, 'podman ps -a --format ''{{.ID}}|{{.Names}}|{{.Image}}|{{.State}}''', optional).
+% collector_freebsd_command(?Name, ?Spec, ?Required)
+collector_freebsd_command(uname, seq([run(uname, ['-s']), run(uname, ['-r']), run(uname, ['-m']), run(uname, ['-v'])]), required).
+collector_freebsd_command(os_version, run('freebsd-version', ['-ku']), optional).
+collector_freebsd_command(sysctl, run(sysctl, ['-i', 'hw.model', 'hw.machine', 'hw.machine_arch', 'hw.ncpu', 'hw.clockrate', 'hw.physmem', 'hw.realmem', 'kern.smp.cores', 'kern.smp.threads_per_core', 'vm.swap_total']), required).
+collector_freebsd_command(board, opt(prefix('smbios.', run(kenv, []))), optional).
+collector_freebsd_command(pci, run(pciconf, ['-lv']), optional).
+collector_freebsd_command(disks, run(geom, [disk, list]), optional).
+collector_freebsd_command(nics, run(ifconfig, ['-a']), optional).
+collector_freebsd_command(modules, run(kldstat, []), optional).
+collector_freebsd_command(mounts, run(mount, ['-p']), optional).
+collector_freebsd_command(df, run(df, ['-k', '-P', '-l']), optional).
+collector_freebsd_command(zpool, run(zpool, [list, '-H', '-p', '-o', 'name,size,allocated,free,health']), optional).
+collector_freebsd_command(jails, run(jls, ['-n', jid, name, path]), optional).
+
+% collector_freebsd_binary(?Bin, ?Path): the base system, smartctl from packages
+collector_freebsd_binary(uname, '/usr/bin/uname').
+collector_freebsd_binary(date, '/bin/date').
+collector_freebsd_binary('freebsd-version', '/bin/freebsd-version').
+collector_freebsd_binary(sysctl, '/sbin/sysctl').
+collector_freebsd_binary(kenv, '/bin/kenv').
+collector_freebsd_binary(pciconf, '/usr/sbin/pciconf').
+collector_freebsd_binary(geom, '/sbin/geom').
+collector_freebsd_binary(ifconfig, '/sbin/ifconfig').
+collector_freebsd_binary(kldstat, '/sbin/kldstat').
+collector_freebsd_binary(mount, '/sbin/mount').
+collector_freebsd_binary(df, '/bin/df').
+collector_freebsd_binary(zpool, '/sbin/zpool').
+collector_freebsd_binary(jls, '/usr/sbin/jls').
+collector_freebsd_binary(netstat, '/usr/bin/netstat').
+collector_freebsd_binary(iostat, '/usr/sbin/iostat').
+collector_freebsd_binary(smartctl, '/usr/local/sbin/smartctl').
 
 collector_freebsd_key_source(os_name, os_version).
 collector_freebsd_key_source(os_version, os_version).
@@ -37,7 +54,7 @@ collector_freebsd_category(disk, [disks]).
 collector_freebsd_category(network_interface, [nics]).
 collector_freebsd_category(zfs_pool, [zpool]).
 collector_freebsd_category(filesystem, [mounts]).
-collector_freebsd_category(container, [jails, podman]).
+collector_freebsd_category(container, [jails]).
 
 collector_freebsd_parse(uname, T, I) :- collector_posix_uname(T, I).
 collector_freebsd_parse(os_version, T, I) :- collector_freebsd_os_version(T, I).
@@ -51,11 +68,11 @@ collector_freebsd_parse(mounts, T, I) :- collector_posix_mounts(T, I).
 collector_freebsd_parse(df, T, I) :- collector_posix_df(T, I).
 collector_freebsd_parse(zpool, T, I) :- collector_posix_zpool(T, I).
 collector_freebsd_parse(jails, T, I) :- collector_freebsd_jails(T, I).
-collector_freebsd_parse(podman, T, I) :- collector_posix_containers(podman, T, I).
 collector_freebsd_parse(uptime_load, T, I) :- collector_bsd_uptime_load(T, I).
 collector_freebsd_parse(temps, T, I) :- collector_freebsd_temps(T, I).
 collector_freebsd_parse(netstat, T, I) :- collector_freebsd_netstat(T, I).
 collector_freebsd_parse(iostat, T, I) :- collector_freebsd_iostat(T, I).
+collector_freebsd_parse(meminfo, T, I) :- collector_freebsd_meminfo(T, I).
 
 % freebsd-version -ku: the installed kernel, then the userland version
 collector_freebsd_os_version([Kernel, User|_], [host(os_name, 'FreeBSD'), host(os_version, User),
@@ -211,11 +228,11 @@ collector_freebsd_jails(Lines, Items) :-
 
 % --- telemetry (issue #7), only with --telemetry ----------------------------------------
 
-collector_freebsd_telemetry_command(uptime_load, 'sysctl vm.loadavg kern.boottime; date -u +%s').
-collector_freebsd_telemetry_command(temps, 'sysctl dev.cpu hw.acpi.thermal | grep temperature || true').
-collector_freebsd_telemetry_command(netstat, 'netstat -ibn').
-collector_freebsd_telemetry_command(iostat, 'iostat -x -I').
-
+collector_freebsd_telemetry_command(uptime_load, seq([run(sysctl, ['vm.loadavg', 'kern.boottime']), run(date, ['-u', '+%s'])])).
+collector_freebsd_telemetry_command(temps, opt(run(sysctl, ['-i', 'dev.cpu', 'hw.acpi.thermal']))).
+collector_freebsd_telemetry_command(netstat, run(netstat, ['-ibn'])).
+collector_freebsd_telemetry_command(iostat, run(iostat, ['-x', '-I'])).
+collector_freebsd_telemetry_command(meminfo, run(sysctl, ['-i', 'hw.pagesize', 'vm.stats.vm.v_free_count', 'vm.stats.vm.v_inactive_count'])).
 
 collector_freebsd_metric_source(load_average_1m, uptime_load).
 collector_freebsd_metric_source(load_average_5m, uptime_load).
@@ -225,6 +242,7 @@ collector_freebsd_metric_source(cpu_temperature, temps).
 collector_freebsd_metric_source(board_temperature, temps).
 collector_freebsd_metric_source(net_rx_bytes, netstat).
 collector_freebsd_metric_source(net_tx_bytes, netstat).
+collector_freebsd_metric_source(memory_available_bytes, meminfo).
 
 % an NVMe controller (nvme0) reports on its disks nda0 or nvd0
 collector_freebsd_smart_alias(Dev, Dev).

@@ -4,8 +4,10 @@
 % A platform collector (collectors/linux, collectors/freebsd, collectors/darwin)
 % implements, with its own prefix (collector_linux_, collector_freebsd_, ...):
 %
-%   collector_<p>_command(?Name, ?Line, ?Required)  the allowlist: a read-only command
-%                                                    line; Required is required or optional
+%   collector_<p>_command(?Name, ?Spec, ?Required)  the allowlist: a read-only command spec
+%                                                    (collector_run.pl); Required is required or optional
+%   collector_<p>_binary(?Bin, ?Path)                the binaries of the specs by absolute path,
+%                                                    candidates in order (no PATH lookup)
 %   collector_<p>_parse(+Name, +Text, -Items)        pure: output text to src-less items
 %   collector_<p>_key_source(?Key, ?Name)            host attribute to the command that fills it
 %   collector_<p>_category(?Category, ?Names)        commands that enumerate a category
@@ -21,10 +23,21 @@ collector_platform('Darwin', darwin).
 
 collector_version('0.0.0').
 
-% Commands every platform runs first, with the same line (POSIX).
-collector_common_command(platform, 'uname -s').
-collector_common_command(date, 'date -u +%Y-%m-%dT%H:%M:%SZ').
-collector_common_command(hostname, 'uname -n').
+% Commands every platform runs first, before the platform is known (binaries of
+% collector_posix_binary/2).
+collector_common_command(platform, run(uname, ['-s'])).
+collector_common_command(date, run(date, ['-u', '+%Y-%m-%dT%H:%M:%SZ'])).
+collector_common_command(hostname, run(uname, ['-n'])).
+
+% collector_spec_text(+Spec, -Text): a spec as text, for provenance and error messages
+collector_spec_text(run(Bin, Args), T) :- !, collector_join([Bin|Args], ' ', T).
+collector_spec_text(seq(Specs), T) :- !,
+    findall(X, ( member(S, Specs), collector_spec_text(S, X) ), Xs), collector_join(Xs, '; ', T).
+collector_spec_text(opt(S), T) :- !, collector_spec_text(S, T).
+collector_spec_text(prefix(P, S), T) :- !, collector_spec_text(S, T0), format_to_atom(T, '~w, lines ~w*', [T0, P]).
+collector_spec_text(read(Ps), T) :- !, collector_join(Ps, ' or ', T0), atom_concat('read ', T0, T).
+collector_spec_text(files(Ps), T) :- !, collector_join(Ps, ' ', T0), atom_concat('read ', T0, T).
+collector_spec_text(exists(Ps), T) :- collector_join(Ps, ' ', T0), atom_concat('list ', T0, T).
 
 % platform dispatch to collector_<p>_<suffix>
 collector_call(Platform, Suffix, Args) :-
@@ -62,8 +75,8 @@ collector_collect(Options, Runner, Snapshot, Errors) :-
         collector_label(HostName, HL),
         atom_concat('host:', HL, HostId)
     ),
-    findall(Name-Line, collector_command(Platform, Name, Line, _), Cmds0),
-    findall(N-L, collector_common_command(N, L), Common),
+    findall(Name-Spec, collector_command(Platform, Name, Spec, _), Cmds0),
+    findall(N-S, collector_common_command(N, S), Common),
     collector_run_all(Platform, Runner, Cmds0, Results1, Items1, Errors1),
     (   memberchk(telemetry, Options)
     ->  collector_telemetry(Platform, Runner, TCmds, Results2, Items2, Errors2)
@@ -73,7 +86,8 @@ collector_collect(Options, Runner, Snapshot, Errors) :-
     append(Items1, Items2, Items),
     append(Errors1, Errors2, Errors),
     append(Common, Cmds0, Cmds1),
-    append(Cmds1, TCmds, Cmds),
+    append(Cmds1, TCmds, Specs),
+    findall(N-T, ( member(N-S, Specs), collector_spec_text(S, T) ), Cmds),
     Ctx = ctx(Platform, HostId, Now, Cmds),
     collector_snapshot(Ctx, Items, Results, Snapshot0),
     (   memberchk(telemetry, Options)
@@ -93,8 +107,8 @@ collector_fatal(Format, Args) :-
 
 % one line of output of a common command, trimmed
 collector_common(Runner, Name, Value) :-
-    collector_common_command(Name, Line),
-    collector_run(Runner, Name, Line, result(Status, Lines)),
+    collector_common_command(Name, Spec),
+    collector_run(Runner, posix, Name, Spec, result(Status, Lines)),
     Status =:= 0,
     member(First, Lines),
     collector_trim(First, Value),
@@ -109,12 +123,12 @@ collector_timestamp(Now) :-
 
 % collector_run_all(+Platform, +Runner, +Cmds, -Results, -Items, -Errors)
 collector_run_all(_, _, [], [], [], []).
-collector_run_all(Platform, Runner, [Name-Line|T], [res(Name, Required, Outcome)|Rs], Items, Errors) :-
-    (   collector_command(Platform, Name, Line, Required0) -> Required = Required0 ; Required = optional ),
-    collector_run(Runner, Name, Line, result(Status, Lines)),
+collector_run_all(Platform, Runner, [Name-Spec|T], [res(Name, Required, Outcome)|Rs], Items, Errors) :-
+    (   collector_command(Platform, Name, Spec, Required0) -> Required = Required0 ; Required = optional ),
+    collector_run(Runner, Platform, Name, Spec, result(Status, Lines)),
     % a failed command provides nothing: its partial output must not read as an observation
     (   collector_status_ok(Name, Status) -> St = 0 ; St = Status ),
-    (   St =\= 0
+    (   St \== 0
     ->  Parsed = [], ParseOk = true
     ;   catch(collector_parse(Platform, Name, Lines, Parsed), _, fail)
     ->  ParseOk = true
@@ -123,15 +137,22 @@ collector_run_all(Platform, Runner, [Name-Line|T], [res(Name, Required, Outcome)
     collector_outcome(St, ParseOk, Outcome),
     collector_tag(Parsed, Name, Tagged),
     (   Outcome = error(Kind, Detail)
-    ->  Errors = [error(Name, Line, Required, Kind, Detail)|ErrT]
+    ->  collector_spec_text(Spec, Line),
+        Errors = [error(Name, Line, Required, Kind, Detail)|ErrT]
     ;   Errors = ErrT
     ),
     collector_run_all(Platform, Runner, T, Rs, ItemsT, ErrT),
     append(Tagged, ItemsT, Items).
 
 collector_outcome(127, _, error(not_found, 'command not found (exit status 127)')) :- !.
+collector_outcome(timeout, _, error(timeout, Detail)) :- !,
+    collector_limit(timeout_s, T), collector_limit(smartctl_timeout_s, TS),
+    format_to_atom(Detail, 'no end within ~w s (smartctl ~w s), killed', [T, TS]).
+collector_outcome(oversize, _, error(oversize, Detail)) :- !,
+    collector_limit(output_bytes, M),
+    format_to_atom(Detail, 'more than ~w bytes of output, discarded', [M]).
 collector_outcome(S, _, error(failed, Detail)) :-
-    S =\= 0, !,
+    S \== 0, !,
     format_to_atom(Detail, 'exit status ~w', [S]).
 collector_outcome(_, false, error(unparsable, 'output could not be parsed')) :- !.
 collector_outcome(_, _, ok).
@@ -145,7 +166,7 @@ collector_tag([I|T], Name, [src(Name, I)|R]) :- collector_tag(T, Name, R).
 % with a bit set (exit status 1 to 255: command line, device open, health, error logs).
 % Only "not found" (127) and "cannot execute" (126) mean no data.
 collector_status_ok(_, 0) :- !.
-collector_status_ok(Name, S) :- atom_concat(smart_, Dev, Name), Dev \== scan, S > 0, S < 126.
+collector_status_ok(Name, S) :- atom_concat(smart_, Dev, Name), Dev \== scan, integer(S), S > 0, S < 126.
 
 % the parser of a command: smartctl output for smart_<device>, else the platform's
 collector_parse(_, smart_scan, Lines, Items) :- !, collector_smart_scan(Lines, Items).
@@ -153,16 +174,24 @@ collector_parse(_, Name, Lines, Items) :- atom_concat(smart_, Dev, Name), !,
     collector_smart_parse(Dev, Lines, Items).
 collector_parse(Platform, Name, Lines, Items) :- collector_call(Platform, parse, [Name, Lines, Items]).
 
+% the smartctl commands: the scan, and one read of a device it listed
+collector_smart_spec(scan, run(smartctl, ['--scan', '--json'])).
+collector_smart_spec(device(Type, Path), run(smartctl, ['--json', '-a', '-d', Type, Path])).
+
 % collector_telemetry(+Platform, +Runner, -Cmds, -Results, -Items, -Errors): the platform's
-% telemetry commands, then smartctl on every device that `smartctl --scan` lists.
+% telemetry commands, then smartctl on every device that `smartctl --scan` lists and that
+% exists under /dev (not checked on replay: the devices are those of the captured host).
 collector_telemetry(Platform, Runner, Cmds, Results, Items, Errors) :-
-    findall(N-L, collector_call(Platform, telemetry_command, [N, L]), T0),
-    Cmds1 = [smart_scan-'smartctl --scan --json'|T0],
+    findall(N-S, collector_call(Platform, telemetry_command, [N, S]), T0),
+    collector_smart_spec(scan, Scan),
+    Cmds1 = [smart_scan-Scan|T0],
     collector_run_all(Platform, Runner, Cmds1, R1, I1, E1),
     findall(Dev-Type, member(src(smart_scan, smart_device(Dev, Type)), I1), Devs0),
     collector_dedupe(Devs0, Devs),
-    findall(Name-Line, ( member(Dev-Type, Devs), atom_concat(smart_, Dev, Name),
-                         format_to_atom(Line, 'smartctl --json -a -d ~w /dev/~w', [Type, Dev]) ),
+    findall(Name-Spec,
+            ( member(Dev-Type, Devs), atom_concat(smart_, Dev, Name), atom_concat('/dev/', Dev, Path),
+              collector_smart_spec(device(Type, Path), Spec),
+              ( Runner = fixture(_) -> true ; file_exists(Path) ) ),
             Cmds2),
     collector_run_all(Platform, Runner, Cmds2, R2, I2, E2),
     append(Cmds1, Cmds2, Cmds),

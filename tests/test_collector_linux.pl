@@ -206,9 +206,6 @@ test_coll_df_and_zpool :-
     \+ memberchk(size_bytes=_, P2), memberchk(pool_state='UNAVAIL', P2).
 
 test_coll_containers :-
-    collector_linux_parse(docker, ['abc123|web|nginx:1.25|running', 'def456|db|postgres|exited'], Items),
-    Items = [container('docker-web', P1), container('docker-db', _)],
-    memberchk(runtime=docker, P1), memberchk(image='nginx:1.25', P1), memberchk(state=running, P1),
-    collector_linux_parse(podman, ['x|y|z|created'], [container('podman-y', _)]),
     collector_linux_parse(nixos_container, ['web', 'db'], [container('nixos-container-web', _), _]),
-    collector_linux_parse(docker, [], []).
+    collector_linux_parse(nixos_container, [], []),
+    \+ collector_linux_parse(docker, ['abc|web|nginx|running'], _).

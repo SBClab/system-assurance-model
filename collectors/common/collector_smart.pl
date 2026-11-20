@@ -16,10 +16,18 @@ collector_smart_scan(Lines, Items) :-
             ( member(D, Devs),
               collector_jpath(D, [name], Name), collector_jpath(D, [type], Type),
               atom_concat('/dev/', Dev, Name),
-              collector_safe_word(Dev), collector_safe_word(Type) ),
+              collector_safe_word(Dev), collector_smart_type(Type) ),
             Items).
 
-% names that are safe in a shell command line
+% the device types smartctl -d may get: those `smartctl --scan` reports for directly
+% attached ATA, SCSI, NVMe and USB-bridged disks (FreeBSD: atacam). RAID controller
+% types (megaraid,N, cciss,N, areca,N, 3ware,N) are not read.
+collector_smart_type(T) :-
+    memberchk(T, [ata, atacam, scsi, sat, 'sat,auto', 'sat,12', 'sat,16', nvme,
+                  usbcypress, usbjmicron, usbprolific, usbsunplus,
+                  sntasmedia, sntjmicron, sntrealtek]).
+
+% device names: letters, digits, _ and , (no path, no option)
 collector_safe_word(Atom) :-
     atom(Atom), atom_codes(Atom, [C|Cs]), C \== 45,
     forall(member(X, [C|Cs]), collector_safe_code(X)).

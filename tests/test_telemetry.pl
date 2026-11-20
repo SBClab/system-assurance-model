@@ -145,7 +145,19 @@ test_tel_freebsd_parsers :-
                               'device           r/i         w/i         kr/i         kw/i qlen   tsvc_t/i      sb/i',
                               'ada0       1555636.0 280035203.0  415510473.0 8668865380.0    0  1557177.0 1317700.3'], Io),
     t_tel_obs(Io, disk(ada0), disk_read_bytes, 425482724352),
-    t_tel_obs(Io, disk(ada0), disk_io_busy_ms, 1317700300).
+    t_tel_obs(Io, disk(ada0), disk_io_busy_ms, 1317700300),
+    collector_freebsd_meminfo(['hw.pagesize: 4096', 'vm.stats.vm.v_free_count: 1000',
+                               'vm.stats.vm.v_inactive_count: 24'], M),
+    t_tel_obs(M, memory, memory_available_bytes, 4194304),
+    \+ collector_freebsd_meminfo(['hw.pagesize: 4096'], _).
+
+% /proc/meminfo: available memory and swap in use (get_memory_telemetry, #18)
+test_tel_linux_meminfo :-
+    collector_linux_meminfo(['MemTotal:  8000 kB', 'MemAvailable:  5000 kB', 'SwapTotal:  2000 kB',
+                             'SwapFree:  1500 kB'], M),
+    t_tel_obs(M, memory, memory_available_bytes, 5120000), t_tel_obs(M, memory, swap_used_bytes, 512000),
+    collector_linux_meminfo(['MemAvailable:  1 kB'], [obs(memory, memory_available_bytes, 1024)]),
+    \+ collector_linux_meminfo(['MemTotal: 8 kB'], _).
 
 % --- the collector with --telemetry -----------------------------------------------------------
 
@@ -166,7 +178,9 @@ test_tel_collect_linux_observations :-
     json_get(O1, provenance, 'smartctl --json -a -d sat /dev/sdb'),
     t_tel_observation(Snap, '.nvme0n1', nvme_percentage_used, O2), json_get(O2, value, 3),   % controller nvme0 to namespace nvme0n1
     t_tel_observation(Snap, '.sda', disk_read_bytes, O3), json_get(O3, value, 450470014464),
-    t_tel_observation(Snap, '.cpu0', cpu_temperature, O4), json_get(O4, value, 47.0).
+    t_tel_observation(Snap, '.cpu0', cpu_temperature, O4), json_get(O4, value, 47.0),
+    t_tel_observation(Snap, '.mem', memory_available_bytes, O5), json_get(O5, value, 5091971072),
+    json_get(O5, provenance, 'read /proc/meminfo').
 
 % raw source data is kept next to the normalized values
 test_tel_collect_keeps_raw_smart_data :-
@@ -192,7 +206,9 @@ test_tel_collect_without_smartctl :-
     json_get(O, status, unknown), \+ json_get(O, value, _),
     json_get(O, provenance, P), collector_has(P, not_found),
     t_tel_observation(Snap, '.sda', temperature, O2), json_get(O2, status, unknown),
-    t_tel_observation(Snap, '.sda', disk_read_bytes, O3), json_get(O3, status, observed).  % /proc still works
+    t_tel_observation(Snap, '.sda', disk_read_bytes, O3), json_get(O3, status, observed),  % /proc still works
+    t_tel_observation(Snap, '.mem', swap_used_bytes, O4), json_get(O4, status, unknown),       % no meminfo.out
+    json_get(O4, provenance, P4), collector_has(P4, 'read /proc/meminfo: not_found').
 
 test_tel_collect_no_sensors_is_unknown_not_zero :-
     t_tel_collect('linux-minimal', [telemetry], Snap, _),
@@ -207,12 +223,6 @@ test_tel_smart_exit_status :-
     collector_status_ok(smart_sda, 0), collector_status_ok(smart_sda, 64), collector_status_ok(smart_sda, 4),
     \+ collector_status_ok(smart_sda, 127), \+ collector_status_ok(smart_scan, 1),
     \+ collector_status_ok(cpu, 1).
-
-% the telemetry commands are read-only, like the inventory commands
-test_tel_commands_are_read_only :-
-    forall(( member(P, [linux, freebsd, darwin]), collector_call(P, telemetry_command, [_, Line]) ),
-           ( \+ collector_has(Line, ' >'), \+ collector_has(Line, 'rm '), \+ collector_has(Line, 'sudo'),
-             \+ collector_has(Line, 'smartctl -t'), \+ collector_has(Line, '--test') )).
 
 % --- KB: freshness and health ------------------------------------------------------------------
 

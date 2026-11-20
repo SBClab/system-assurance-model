@@ -73,6 +73,8 @@ Units, value types and the component type are fixed by the registry so that two 
 | `board_temperature` | host | celsius | number | gauge | maximum over the mainboard / ACPI thermal sensors |
 | `load_average_1m`, `_5m`, `_15m` | host | load | number | gauge | CPU load |
 | `uptime_seconds` | host | seconds | integer | gauge | |
+| `memory_available_bytes` | memory | bytes | integer | gauge | Linux `MemAvailable`, FreeBSD free plus inactive pages |
+| `swap_used_bytes` | memory | bytes | integer | gauge | Linux `SwapTotal` - `SwapFree`; not collected on FreeBSD |
 | `net_rx_bytes`, `net_tx_bytes` | network_interface | bytes | integer | counter | |
 | `net_rx_errors`, `net_tx_errors`, `net_rx_dropped`, `net_tx_dropped` | network_interface | count | integer | counter | |
 
@@ -93,5 +95,5 @@ When a component has several observations of one metric (snapshots merged), the 
 ## Missing information
 
 - No observation of a metric (**absent**) and an observation recorded as **unknown** are both "not known"; neither is ever evidence of health.
-- The collector writes an unknown observation for every metric it expects but could not read, with the reason. Expected: the load averages, uptime and board temperature of the host, the temperature of each cpu, SMART verdict, temperature and power-on hours of each disk, the byte counters of each interface.
+- The collector writes an unknown observation for every metric it expects but could not read, with the reason. Expected: the load averages, uptime and board temperature of the host, the temperature of each cpu, available memory and swap in use of the memory, SMART verdict, temperature and power-on hours of each disk, the byte counters of each interface.
 - A collected snapshot declares schema 1.1 only when it has observations; a snapshot without `--telemetry` stays 1.0. A 1.0 snapshot with an `observations` list is rejected.

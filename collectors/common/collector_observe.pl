@@ -2,8 +2,8 @@
 % docs/architecture/telemetry-model.md).
 %
 % The parsers return src(Command, obs(Target, Metric, Value)) and
-% src(Command, obs_note(Target, Text)). Target is host, cpu, disk(Dev) or nic(Name);
-% this module resolves it to the entities of the inventory of the same snapshot (a
+% src(Command, obs_note(Target, Text)). Target is host, cpu, memory,
+% disk(Dev) or nic(Name); this module resolves it to the entities of the inventory of the same snapshot (a
 % device without an inventory entity is not reported). Every expected metric of an
 % entity that was not observed becomes an `unknown` observation whose provenance says
 % why. Absent is never healthy.
@@ -37,6 +37,7 @@ collector_components(Entities, HL, Comps) :-
 % collector_resolve(+Platform, +Target, +Comps, -Ids)
 collector_resolve(_, host, Comps, Ids) :- findall(Id, member(comp(host, _, Id), Comps), Ids).
 collector_resolve(_, cpu, Comps, Ids) :- findall(Id, member(comp(cpu, _, Id), Comps), Ids).
+collector_resolve(_, memory, Comps, Ids) :- findall(Id, member(comp(memory, _, Id), Comps), Ids).
 collector_resolve(P, disk(Dev), Comps, Ids) :-
     findall(Id, ( member(comp(disk, Name, Id), Comps), collector_call(P, smart_alias, [Dev, Name]) ), Ids0),
     collector_dedupe(Ids0, Ids).
@@ -74,6 +75,7 @@ collector_first_obs([Id-M-R|T], Seen, Out) :-
 collector_expected(host, [load_average_1m, load_average_5m, load_average_15m, uptime_seconds,
                           board_temperature]).
 collector_expected(cpu, [cpu_temperature]).
+collector_expected(memory, [memory_available_bytes, swap_used_bytes]).
 collector_expected(disk, [smart_passed, temperature, power_on_hours]).
 collector_expected(network_interface, [net_rx_bytes, net_tx_bytes]).
 

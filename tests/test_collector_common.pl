@@ -27,6 +27,16 @@ test_colc_lines_large_output :-
 t_colc_big(0, []) :- !.
 t_colc_big(N, [0'x, 0'y, 0'z, 10|T]) :- N1 is N - 1, t_colc_big(N1, T).
 
+% one line, i.e. one string in the snapshot, is at most 4096 bytes, never cut inside
+% a UTF-8 sequence; DEL, NUL, U+2028 and U+2029 become spaces
+test_colc_lines_string_limit :-
+    length(Xs, 5000), maplist(=(0'x), Xs),
+    collector_codes_lines(Xs, [L1]), atom_length(L1, 4096),
+    length(Ys, 4095), maplist(=(0'y), Ys), append(Ys, [0xC3, 0xA9, 0'z], Cs2),
+    collector_codes_lines(Cs2, [L2]), atom_length(L2, 4095),
+    collector_codes_lines([0'a, 127, 0'b, 0, 0'c, 0xE2, 0x80, 0xA8, 0'd, 0xE2, 0x80, 0xA9], ['a b c d ']),
+    collector_codes_lines([0xC3, 0xA9], [L3]), atom_codes(L3, [0xC3, 0xA9]).
+
 test_colc_trim_words_kv :-
     collector_trim('  a b \t', 'a b'),
     collector_words('  a   b\tc ', [a, b, c]),
@@ -47,33 +57,108 @@ test_colc_label :-
     collector_label('', x),
     collector_label('a b/c', 'a-b-c').
 
-% --- runner ----------------------------------------------------------------------
+% --- runner (no shell: collectors/native/collector_spawn.c) -------------------------
+
+t_colc_do(Spec, Status, Lines) :- collector_do(linux, Spec, Status, Lines).
+
+% a test binary table: programs of the image the tests run in
+collector_test_binary(echo, '/bin/echo').
+collector_test_binary(sh, '/bin/sh').
+collector_test_binary(seq, '/usr/bin/seq').
+collector_test_binary(sleep, '/bin/sleep').
+collector_test_binary(env, '/usr/bin/env').
+collector_test_binary(yes, '/usr/bin/yes').
+collector_test_binary(cat, '/bin/cat').
 
 test_colc_exec_status_and_output :-
-    collector_exec('echo one; echo two', result(0, [one, two])),
-    collector_exec('echo out; exit 3', result(3, [out])),
-    collector_exec('printf partial', result(0, [partial])),
-    collector_exec('no-such-command-sam', result(127, [])).
+    collector_do(test, run(echo, [one, 'two three']), 0, ['one two three']),
+    collector_do(test, run(sh, ['-c', 'echo out; exit 3']), 3, [out]),
+    collector_do(test, run(sh, ['-c', 'printf partial']), 0, [partial]),
+    collector_do(test, run('no-such-command-sam', []), 127, []),
+    collector_do(test, run(sh, ['-c', 'kill -9 $$']), 137, []).
 
-% standard error is discarded, standard input is closed
+% arguments are never shell syntax; the environment is collector_env/1 and nothing else
+test_colc_exec_no_shell_fixed_environment :-
+    collector_do(test, run(echo, ['$HOME', '`id`', ';', '|', '*']), 0, ['$HOME `id` ; | *']),
+    collector_do(test, run(env, []), 0, Env),
+    collector_env(Env).
+
+% standard error is discarded, standard input is /dev/null
 test_colc_exec_stderr_and_stdin :-
-    collector_exec('echo err 1>&2; echo ok', result(0, [ok])),
-    collector_exec('cat', result(0, [])).
+    collector_do(test, run(sh, ['-c', 'echo err 1>&2; echo ok']), 0, [ok]),
+    collector_do(test, run(cat, []), 0, []).
 
 % regression: output larger than 16000 characters (see collector_text.pl)
 test_colc_exec_large_output :-
-    collector_exec('seq 1 20000', result(0, Lines)),
+    collector_do(test, run(seq, ['1', '20000']), 0, Lines),
     length(Lines, 20000).
 
-test_colc_fixture_runner :-
-    collector_run(fixture('tests/fixtures/linux-minimal'), hostname, _, result(0, [mini])),
-    collector_run(fixture('tests/fixtures/linux-minimal'), pci, _, result(127, [])).
+% a hung command is killed after the timeout, also if it ignores SIGTERM; an endless
+% output is cut at the limit; neither gives data
+test_colc_exec_timeout_and_oversize :-
+    collector_fields(['/bin/sleep', '10'], A), collector_env(Env), collector_fields(Env, E),
+    collector_spawn_c(A, E, 100, 1, 1, timeout, []),
+    collector_fields(['/bin/sh', '-c', 'trap "" TERM; sleep 10'], A2),
+    collector_spawn_c(A2, E, 100, 1, 1, timeout, []),
+    collector_do(test, run(yes, []), oversize, []),
+    collector_outcome(timeout, true, error(timeout, _)),
+    collector_outcome(oversize, true, error(oversize, _)).
 
-% --capture stores what --replay reads
+% a field separator inside an argument is refused (it would split the argument)
+test_colc_exec_refuses_separator :-
+    atom_codes(Bad, [0'a, 31, 0'b]),
+    \+ collector_fields(['/bin/echo', Bad], _),
+    collector_do(test, run(echo, [Bad]), 127, []).
+
+test_colc_seq_opt_prefix :-
+    collector_do(test, seq([run(echo, [a]), run(sh, ['-c', 'echo b; exit 2']), run(echo, [c])]), 2, [a, b, c]),
+    collector_do(test, opt(run(sh, ['-c', 'echo x; exit 1'])), 0, [x]),
+    collector_do(test, prefix('smbios.', run(sh, ['-c', 'echo smbios.a=1; echo other=2'])), 0, ['smbios.a=1']).
+
+% files are read directly, only those of the allowlist
+test_colc_read_files_exists :-
+    t_colc_do(read(['/proc/device-tree/model', '/proc/meminfo']), St, _),
+    ( ( file_exists('/proc/meminfo') ; file_exists('/proc/device-tree/model') ) -> St == 0 ; St == 1 ),
+    t_colc_do(read(['/no/such']), 126, []),
+    t_colc_do(read(['/etc/shadow']), 126, []),
+    t_colc_do(files(['/etc/passwd']), 126, []),
+    t_colc_do(exists(['/home/*']), 126, []),
+    t_colc_do(files(['/sys/class/net/*/speed']), 0, _),
+    (   file_exists('/proc/loadavg')       % the grep -H format: path:line
+    ->  t_colc_do(files(['/proc/loadavg']), 0, [L]), atom_concat('/proc/loadavg:', _, L)
+    ;   true
+    ).
+
+% glob: one `*` per component, sorted, never a name starting with a dot (. or ..)
+t_colc_abs(Rel, Abs) :-
+    working_directory(C),
+    ( sub_atom(C, _, 1, 0, '/') -> C1 = C ; atom_concat(C, '/', C1) ),
+    atom_concat(C1, Rel, Abs).
+
+test_colc_glob :-
+    shell('rm -rf build/test-glob', 0),
+    forall(member(D, [eth1, eth0, '.hidden']),
+           ( atom_concat('build/test-glob/net/', D, Dir), collector_make_dirs(Dir),
+             atom_concat(Dir, '/speed', F), open(F, write, S), write(S, '1000\n\n'), close(S) )),
+    t_colc_abs('build/test-glob/net/*/speed', P),
+    collector_glob(P, [F0, F1]),
+    sub_atom(F0, _, _, 0, '/eth0/speed'), sub_atom(F1, _, _, 0, '/eth1/speed'),
+    t_colc_abs('build/test-glob/net/*', P2), collector_glob(P2, [_, _]),
+    t_colc_abs('build/test-glob/net/eth*/sp*d', P3), collector_glob(P3, [_, _]),
+    t_colc_abs('build/test-glob/net/x*/speed', P4), collector_glob(P4, []),
+    shell('rm -rf build/test-glob', 0).
+
+test_colc_fixture_runner :-
+    collector_run(fixture('tests/fixtures/linux-minimal'), linux, hostname, _, result(0, [mini])),
+    collector_run(fixture('tests/fixtures/linux-minimal'), linux, pci, _, result(127, [])).
+
+% --capture stores what --replay reads, the timeout and oversize status too
 test_colc_capture_then_replay :-
     shell('rm -rf build/test-capture', 0),
-    collector_run(capture('build/test-capture'), t, 'printf "a\\nb\\n"; exit 4', result(4, [a, b])),
-    collector_run(fixture('build/test-capture'), t, _, result(4, [a, b])),
+    collector_run(capture('build/test-capture/a/b'), test, t, run(sh, ['-c', 'printf "a\\nb\\n"; exit 4']), result(4, [a, b])),
+    collector_run(fixture('build/test-capture/a/b'), test, t, _, result(4, [a, b])),
+    collector_store('build/test-capture/a/b', t2, result(timeout, [])),
+    collector_run(fixture('build/test-capture/a/b'), test, t2, _, result(timeout, [])),
     shell('rm -rf build/test-capture', 0).
 
 % --- JSON writer ------------------------------------------------------------------

@@ -89,7 +89,7 @@ Every arrow carries untrusted data into the next box: ① into the observer, ②
 | # | Vector | Mitigation | Model |
 |---|---|---|---|
 | 17 | Arbitrary command execution | No inbound interface at all; finite operation set compiled in; nothing from input becomes a command, a path or an argument | `NoForbiddenExecution`, `RejectOnlyForbidden` |
-| 18 | `PATH` hijack (a binary planted earlier in `PATH`) | Absolute paths, fixed at build time; fixed environment | |
+| 18 | `PATH` hijack (a binary planted earlier in `PATH`), or `SHELL` of the environment (GNU Prolog's `popen/3` and `exec/5` run `$SHELL -c`) | Absolute paths, fixed at build time; fixed environment; programs started by `execve`, never through `popen` or `exec` (`collectors/native/collector_spawn.c`) | |
 | 19 | Shell metacharacters in collected strings | Argument vectors without a shell (#18). The only variable arguments, SMART device and type, are restricted to `[A-Za-z0-9_,]`, no leading `-` (`collector_safe_word`), device must exist, type from a fixed set | |
 | 20 | Hostile strings end up in a file path, a commit message or the JSON | Paths only from the sanitized host label (`[a-z0-9._-]`, `collector_label`); commit message fixed; strings length-limited, control characters removed, JSON-escaped by the toolbox; snapshot schema-validated before it is written | |
 | 21 | A hung command blocks the observer (dying disk, hung network mount) | Per-command timeout with kill; `df -l`; `RuntimeMaxSec` for the unit | (failure: `Observe(_, _, FALSE)`) |
@@ -114,4 +114,4 @@ Every arrow carries untrusted data into the next box: ① into the observer, ②
 - A compromised host controls its own observations (vector 11).
 - FreeBSD lacks the systemd sandbox. Network isolation of the observe job needs a `pf` rule; GNU Prolog cannot use Capsicum.
 - The model is bounded (two hosts, few snapshots, one forged and one tampered commit) and abstracts data and signatures; see [observer-protocol.md](../formal/observer-protocol.md).
-- Until #18 is done, the current collector still runs its commands through `/bin/sh`, by name through `PATH`, without timeouts or output limits, and still lists Docker and Podman containers. It must not be deployed with elevated privileges before then.
+- The collector part of #18 is done: no shell, absolute paths, a fixed environment, timeouts, output limits, no Docker or Podman listing (`collectors/common/collector_run.pl`, `collectors/native/collector_spawn.c`). The publisher, the engine checks and the hardened units are not yet: the collector must not be deployed with elevated privileges before the units of [remote-observer.md](remote-observer.md#deployment) exist.

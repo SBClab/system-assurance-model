@@ -42,6 +42,10 @@ LIBS = $(PLLIB)/libpltoolbox-$$(uname -s).a $(PLLIB)/libplregexp-$$(uname -s).a
 # The engine: every binary links all of it (src/ refers to the generic rules).
 ENGINE = src/*.pl prolog/generic/*.pl
 
+# The collector runs programs through C (collectors/native/collector_spawn.c: no shell);
+# gplc compiles it with the C compiler it links with.
+NATIVE_C = collectors/native/*.c
+
 SAM = build/sam$(SUFFIX)
 COLLECT = build/sam-collect$(SUFFIX)
 
@@ -70,7 +74,7 @@ sam: build-data
 	$(GPLC) -o $(SAM) scripts/sam_main.pl $(ENGINE) $(BUILD_DATA) $(LIBS)
 
 collect: build-data
-	$(GPLC) -o $(COLLECT) scripts/collect_main.pl $(ENGINE) $(BUILD_DATA) collectors/*/*.pl $(LIBS)
+	$(GPLC) -o $(COLLECT) scripts/collect_main.pl $(ENGINE) $(BUILD_DATA) collectors/*/*.pl $(NATIVE_C) $(LIBS)
 
 # The system repository's revision and its engine pin come from git here, so that
 # sam itself runs no programs. A modified system tree (including engine/ not at the
@@ -218,7 +222,7 @@ collect-test: sam collect
 	exit $$fail
 
 check: build-data
-	$(GPLC) -o build/check$(SUFFIX) scripts/check.pl $(LIBS)
+	$(GPLC) -o build/check$(SUFFIX) scripts/check.pl collectors/native/*.pl $(NATIVE_C) $(LIBS)
 	build/check$(SUFFIX)
 
 embed:

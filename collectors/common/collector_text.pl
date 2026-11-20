@@ -5,20 +5,42 @@
 % once it builds an atom from about 16000 codes, and command output is larger than
 % that (lsmod, mounts, ip). Lines stay far below it.
 
-% collector_codes_lines(+Codes, -Lines): the lines of command output as atoms. Control
-% characters other than tab become spaces and carriage returns are dropped (output is
-% untrusted data that ends up in JSON strings). A final newline does not make an
-% extra empty line.
+% collector_codes_lines(+Codes, -Lines): the lines of command output as atoms. Output is
+% untrusted data that ends up in JSON strings: control characters (except tab, including
+% NUL and DEL) and the separators U+2028 and U+2029 (valid in JSON, line breaks to
+% JavaScript) become spaces, carriage returns are dropped. A line longer than the string
+% limit (collector_run.pl) is truncated, never inside a UTF-8 sequence. A final newline
+% does not make an extra empty line.
 collector_codes_lines(Codes, Lines) :-
     collector_clean_codes(Codes, Clean),
     collector_split(Clean, 10, Parts0),
     (   append(Parts, [[]], Parts0) -> true ; Parts = Parts0 ),
-    collector_atoms(Parts, Lines).
+    collector_limit(string_bytes, Max),
+    collector_truncate_all(Parts, Max, Short),
+    collector_atoms(Short, Lines).
+
+collector_truncate_all([], _, []).
+collector_truncate_all([P|T], Max, [S|R]) :- collector_truncate(P, Max, S), collector_truncate_all(T, Max, R).
+
+% collector_truncate(+Codes, +Max, -Short): at most Max bytes; the last, possibly cut,
+% UTF-8 sequence (continuation bytes 0x80-0xBF and their lead byte) is dropped.
+collector_truncate(Cs, Max, Short) :-
+    length(Cs, N),
+    (   N =< Max -> Short = Cs
+    ;   length(Pre, Max), append(Pre, _, Cs),
+        reverse(Pre, R0), collector_drop_utf8_tail(R0, R1), reverse(R1, Short)
+    ).
+
+collector_drop_utf8_tail([C|T], R) :- C >= 128, C =< 191, !, collector_drop_utf8_tail(T, R).
+collector_drop_utf8_tail([C|T], T) :- C >= 192, !.
+collector_drop_utf8_tail(R, R).
 
 collector_clean_codes([], []).
+collector_clean_codes([0xE2, 0x80, X|T], [32|Rest]) :- ( X =:= 0xA8 ; X =:= 0xA9 ), !,   % U+2028, U+2029
+    collector_clean_codes(T, Rest).
 collector_clean_codes([C|T], Out) :-
     (   C =:= 13 -> Out = Rest
-    ;   ( C < 32, C =\= 10, C =\= 9 ) -> Out = [32|Rest]
+    ;   ( C < 32, C =\= 10, C =\= 9 ; C =:= 127 ) -> Out = [32|Rest]
     ;   Out = [C|Rest]
     ),
     collector_clean_codes(T, Rest).

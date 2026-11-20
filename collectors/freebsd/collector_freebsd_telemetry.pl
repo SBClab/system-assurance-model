@@ -47,3 +47,12 @@ collector_freebsd_iostat(Lines, Items) :-
             Items).
 
 collector_kb_bytes_n(KB, Bytes) :- B is float(KB) * 1024.0, collector_to_int(B, Bytes).
+
+% sysctl -i hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count: free and
+% inactive pages are available without paging (the counterpart of Linux MemAvailable)
+collector_freebsd_meminfo(Lines, [obs(memory, memory_available_bytes, B)]) :-
+    collector_bsd_sysctl(Lines, Pairs),
+    memberchk('hw.pagesize'-P, Pairs), memberchk('vm.stats.vm.v_free_count'-F, Pairs),
+    memberchk('vm.stats.vm.v_inactive_count'-I, Pairs),
+    integer(P), integer(F), integer(I),
+    B0 is (float(F) + float(I)) * float(P), collector_to_int(B0, B).

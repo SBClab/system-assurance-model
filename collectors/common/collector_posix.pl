@@ -1,5 +1,5 @@
 % collector_posix.pl: parsers for commands that behave the same on every platform
-% (uname, mounts, df, zpool, container runtimes) and shared text tools (issue #6).
+% (uname, mounts, df, zpool, nixos containers) and shared text tools (issue #6).
 
 % collector_posix_uname(+Lines, -Items): the output of
 % `uname -s; uname -r; uname -m; uname -v`, one value per line.
@@ -76,19 +76,7 @@ collector_posix_zpool(Lines, Items) :-
 
 % --- containers -----------------------------------------------------------------
 
-% collector_posix_containers(+Runtime, +Text, -Items): docker or podman,
-% `ps -a --format '{{.ID}}|{{.Names}}|{{.Image}}|{{.State}}'`.
-collector_posix_containers(Runtime, Lines, Items) :-
-    findall(container(Key, [runtime=Runtime, container_id=Id, container_name=Name, image=Image,
-                            state=State]),
-            ( member(L, Lines),
-              atom_codes(L, Cs),
-              collector_split(Cs, 124, Fields0),
-              collector_atoms(Fields0, [Id, Name, Image, State]),
-              Name \== '',
-              atom_concat(Runtime, '-', P),
-              atom_concat(P, Name, Key) ),
-            Items).
+% docker ps and podman ps are not run: the docker socket is root-equivalent (#18).
 
 % collector_posix_nixos_containers(+Text, -Items): `nixos-container list`, one name per line.
 % The state is not collected.
@@ -114,3 +102,10 @@ collector_pci_items(Devices, [host(pci_devices, Devices), host(gpu_present, Pres
 % collector_hex_strip(+Atom, -Atom2): "0x8086" to "8086"
 collector_hex_strip(Atom, Out) :-
     (   atom_concat('0x', Out0, Atom) -> Out = Out0 ; Out = Atom ).
+
+% --- binaries of the common commands (collector.pl), run before the platform is known ---
+
+% collector_posix_binary(?Bin, ?Path): Linux has uname in /bin, FreeBSD and macOS in /usr/bin
+collector_posix_binary(uname, '/bin/uname').
+collector_posix_binary(uname, '/usr/bin/uname').
+collector_posix_binary(date, '/bin/date').

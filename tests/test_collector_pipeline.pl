@@ -49,7 +49,7 @@ test_colp_linux_unknown_is_explicit :-
     t_colp_host(Snap, H),
     t_colp_unknown(H, board_vendor, R1), collector_has(R1, 'not reported by'),
     t_colp_unknown(H, zfs_pool_count, R2), collector_has(R2, 'zpool'), collector_has(R2, not_found),
-    t_colp_unknown(H, container_count, R3), collector_has(R3, docker),
+    t_colp_unknown(H, container_count, R3), collector_has(R3, 'nixos-container'),
     t_colp_unknown(H, gpu_vram_bytes, _),
     t_colp_observed(H, collection_errors, Errs), is_list(Errs), Errs \== [].
 
@@ -103,8 +103,7 @@ test_colp_freebsd_snapshot :-
     t_colp_entities(Snap, storage, Ss), t_colp_ids(Ss, Ids),
     memberchk('storage:bsd-test.tank', Ids), memberchk('storage:bsd-test.fs-root', Ids),
     t_colp_entities(Snap, service, Cs), t_colp_ids(Cs, ['service:bsd-test.jail-web', 'service:bsd-test.jail-db']),
-    % podman: not set up here, an optional failure
-    member(error(podman, _, optional, failed, _), Errors).
+    \+ member(error(podman, _, _, _, _), Errors).
 
 test_colp_freebsd_common_nic_kinds :-
     t_colp_collect('freebsd-amd64-14.3', [], Snap, _),
@@ -137,51 +136,143 @@ test_colp_unsupported_platform_is_fatal :-
     collector_has(Message, 'unsupported platform'),
     shell('rm -rf build/test-plan9', 0).
 
-% --- the allowlist: read-only commands only --------------------------------------------------
+% --- the allowlist: read-only commands only (#18) ---------------------------------------------
 
-t_colp_all_commands(Platform, Name-Line) :- collector_command(Platform, Name, Line, _).
+% every spec of every allowlist: the common commands, the inventory and telemetry
+% commands of each platform, the smartctl templates
+t_colp_spec(posix, Name, Spec) :- collector_common_command(Name, Spec).
+t_colp_spec(P, Name, Spec) :-
+    member(P, [linux, freebsd, darwin]),
+    ( collector_command(P, Name, Spec, _) ; collector_call(P, telemetry_command, [Name, Spec]) ).
+t_colp_spec(any, smart_scan, Spec) :- collector_smart_spec(scan, Spec).
+t_colp_spec(any, smart_device, Spec) :- collector_smart_spec(device('TYPE', '/dev/DEVICE'), Spec).
 
-% the programs the collectors may run; none of them changes configuration
-t_colp_allowed(P) :-
-    memberchk(P, [uname, date, cat, grep, tr, ls, lscpu, lspci, lsblk, ip, lsmod, df, zpool, docker,
-                  podman, 'nixos-container', 'freebsd-version', sysctl, kenv, pciconf, geom, ifconfig,
-                  kldstat, mount, jls, sw_vers, networksetup, 'true']).
+% the programs and the file patterns of a spec
+t_colp_part(run(B, A), run(B, A)).
+t_colp_part(seq(Ss), X) :- member(S, Ss), t_colp_part(S, X).
+t_colp_part(opt(S), X) :- t_colp_part(S, X).
+t_colp_part(prefix(_, S), X) :- t_colp_part(S, X).
+t_colp_part(read(Ps), file(P)) :- member(P, Ps).
+t_colp_part(files(Ps), file(P)) :- member(P, Ps).
+t_colp_part(exists(Ps), file(P)) :- member(P, Ps).
 
-% programs of a shell line: the first word after ; | && || and at the start
-t_colp_programs(Line, Programs) :-
-    atom_codes(Line, Cs0),
-    t_colp_unquote(Cs0, Cs),
-    t_colp_segments(Cs, Segs),
-    findall(P, ( member(S, Segs), atom_codes(A, S), collector_words(A, [P|_]) ), Programs).
-
-% single-quoted strings (a docker format with "|") are data, not shell syntax
-t_colp_unquote([], []).
-t_colp_unquote([39|T], R) :- !, append(_, [39|T1], T), !, t_colp_unquote(T1, R).
-t_colp_unquote([C|T], [C|R]) :- t_colp_unquote(T, R).
-
-t_colp_segments(Cs, [Seg|Segs]) :-
-    (   append(Seg, [C|Rest], Cs), memberchk(C, [59, 124, 38]) % ; | &
-    ->  t_colp_drop_seps(Rest, Rest1), t_colp_segments(Rest1, Segs)
-    ;   Seg = Cs, Segs = []
+% The golden allowlist: every spec the observer can execute or read. A change of
+% the allowlist changes this list, and needs a security review
+% (docs/security/remote-observer.md#operation-set).
+test_colp_allowlist_golden :-
+    findall(P-N-S, t_colp_spec(P, N, S), Got),
+    t_colp_golden(Want),
+    (   Got == Want -> true
+    ;   forall(( member(X, Got), \+ memberchk(X, Want) ), format("not in the golden list: ~q~n", [X])),
+        forall(( member(X, Want), \+ memberchk(X, Got) ), format("missing: ~q~n", [X])),
+        fail
     ).
 
-t_colp_drop_seps([C|T], R) :- memberchk(C, [59, 124, 38]), !, t_colp_drop_seps(T, R).
-t_colp_drop_seps(R, R).
+t_colp_golden([
+    posix-platform-run(uname, ['-s']),
+    posix-date-run(date, ['-u', '+%Y-%m-%dT%H:%M:%SZ']),
+    posix-hostname-run(uname, ['-n']),
+    linux-uname-seq([run(uname, ['-s']), run(uname, ['-r']), run(uname, ['-m']), run(uname, ['-v'])]),
+    linux-os_release-read(['/etc/os-release', '/usr/lib/os-release']),
+    linux-cpu-run(lscpu, []),
+    linux-memory-read(['/proc/meminfo']),
+    linux-board-files(['/sys/class/dmi/id/board_vendor', '/sys/class/dmi/id/board_name', '/sys/class/dmi/id/board_serial', '/sys/class/dmi/id/board_version', '/sys/class/dmi/id/sys_vendor', '/sys/class/dmi/id/product_name']),
+    linux-devicetree-opt(read(['/proc/device-tree/model'])),
+    linux-pci-run(lspci, ['-mm', '-nn']),
+    linux-vram-files(['/sys/class/drm/card*/device/mem_info_vram_total']),
+    linux-disks-run(lsblk, ['-b', '-d', '-n', '-P', '-o', 'NAME,SIZE,ROTA,TYPE,MODEL,SERIAL,WWN,TRAN']),
+    linux-nics-run(ip, ['-d', '-o', link, show]),
+    linux-addrs-run(ip, ['-o', addr, show]),
+    linux-nic_speed-files(['/sys/class/net/*/speed']),
+    linux-nic_wireless-exists(['/sys/class/net/*/wireless']),
+    linux-modules-run(lsmod, []),
+    linux-mounts-read(['/proc/mounts']),
+    linux-df-run(df, ['-k', '-P', '-l']),
+    linux-zpool-run(zpool, [list, '-H', '-p', '-o', 'name,size,allocated,free,health']),
+    linux-nixos_container-run('nixos-container', [list]),
+    linux-loadavg-read(['/proc/loadavg']),
+    linux-uptime-read(['/proc/uptime']),
+    linux-temps-files(['/sys/class/thermal/thermal_zone*/type', '/sys/class/thermal/thermal_zone*/temp', '/sys/class/hwmon/hwmon*/name', '/sys/class/hwmon/hwmon*/temp*_input']),
+    linux-netdev-read(['/proc/net/dev']),
+    linux-diskstats-read(['/proc/diskstats']),
+    linux-meminfo-read(['/proc/meminfo']),
+    freebsd-uname-seq([run(uname, ['-s']), run(uname, ['-r']), run(uname, ['-m']), run(uname, ['-v'])]),
+    freebsd-os_version-run('freebsd-version', ['-ku']),
+    freebsd-sysctl-run(sysctl, ['-i', 'hw.model', 'hw.machine', 'hw.machine_arch', 'hw.ncpu', 'hw.clockrate', 'hw.physmem', 'hw.realmem', 'kern.smp.cores', 'kern.smp.threads_per_core', 'vm.swap_total']),
+    freebsd-board-opt(prefix('smbios.', run(kenv, []))),
+    freebsd-pci-run(pciconf, ['-lv']),
+    freebsd-disks-run(geom, [disk, list]),
+    freebsd-nics-run(ifconfig, ['-a']),
+    freebsd-modules-run(kldstat, []),
+    freebsd-mounts-run(mount, ['-p']),
+    freebsd-df-run(df, ['-k', '-P', '-l']),
+    freebsd-zpool-run(zpool, [list, '-H', '-p', '-o', 'name,size,allocated,free,health']),
+    freebsd-jails-run(jls, ['-n', jid, name, path]),
+    freebsd-uptime_load-seq([run(sysctl, ['vm.loadavg', 'kern.boottime']), run(date, ['-u', '+%s'])]),
+    freebsd-temps-opt(run(sysctl, ['-i', 'dev.cpu', 'hw.acpi.thermal'])),
+    freebsd-netstat-run(netstat, ['-ibn']),
+    freebsd-iostat-run(iostat, ['-x', '-I']),
+    freebsd-meminfo-run(sysctl, ['-i', 'hw.pagesize', 'vm.stats.vm.v_free_count', 'vm.stats.vm.v_inactive_count']),
+    darwin-uname-seq([run(uname, ['-s']), run(uname, ['-r']), run(uname, ['-m']), run(uname, ['-v'])]),
+    darwin-sw_vers-run(sw_vers, []),
+    darwin-sysctl-run(sysctl, ['-i', 'hw.model', 'hw.machine', 'machdep.cpu.brand_string', 'hw.physicalcpu', 'hw.logicalcpu', 'hw.memsize']),
+    darwin-nics-run(ifconfig, ['-a']),
+    darwin-ports-run(networksetup, ['-listallhardwareports']),
+    darwin-uptime_load-seq([run(sysctl, ['vm.loadavg', 'kern.boottime']), run(date, ['-u', '+%s'])]),
+    any-smart_scan-run(smartctl, ['--scan', '--json']),
+    any-smart_device-run(smartctl, ['--json', '-a', '-d', 'TYPE', '/dev/DEVICE'])
+]).
 
-test_colp_allowlist_runs_only_read_only_programs :-
-    forall(( member(P, [linux, freebsd, darwin]), t_colp_all_commands(P, Name-Line) ),
-           ( t_colp_programs(Line, Progs),
-             forall(member(Prog, Progs),
-                    ( t_colp_allowed(Prog) -> true ; format("not allowed in ~w: ~w~n", [Name, Prog]), fail )) )),
-    forall(collector_common_command(_, Line),
-           ( t_colp_programs(Line, Progs), forall(member(Prog, Progs), t_colp_allowed(Prog)) )).
 
-% no redirection that writes, no command substitution, no sudo
-test_colp_allowlist_has_no_writes_or_privilege_changes :-
-    forall(( member(P, [linux, freebsd, darwin]), t_colp_all_commands(P, Name-Line) ),
-           ( \+ collector_has(Line, ' > '), \+ collector_has(Line, '>>'), \+ collector_has(Line, '$('),
-             \+ collector_has(Line, '`'), \+ collector_has(Line, sudo),
-             ( collector_has(Line, '>') -> format("redirection in ~w~n", [Name]), fail ; true ) )).
+% Arguments that change state: SMART tests and settings, pool maintenance, link and
+% sysctl settings, mounts. None may occur in a spec.
+t_colp_forbidden(run(smartctl, A)) :-
+    member(X, A),
+    (   memberchk(X, ['-t', '-s', '-o', '-S', '-X'])
+    ;   member(L, ['--set', '--test', '--smart', '--offlineauto', '--saveauto', '--abort']),
+        atom_concat(L, _, X)
+    ), !.
+t_colp_forbidden(run(zpool, [Sub|_])) :- Sub \== list.
+t_colp_forbidden(run(ip, A)) :- member(X, A), memberchk(X, [set, add, del, delete, change, replace, flush]).
+t_colp_forbidden(run(ifconfig, A)) :- A \== ['-a'].
+t_colp_forbidden(run(sysctl, A)) :- member(X, A), sub_atom(X, _, _, _, '=').
+t_colp_forbidden(run(mount, A)) :- A \== ['-p'].
+t_colp_forbidden(run(B, _)) :- memberchk(B, [sh, bash, env, sudo, doas, su, cat, grep, tr, ls, docker, podman,
+                                             dmidecode, python3, perl]).
+
+test_colp_allowlist_has_no_state_changing_arguments :-
+    forall(( t_colp_spec(P, N, S), t_colp_part(S, R) ),
+           ( t_colp_forbidden(R) -> format("forbidden in ~w ~w: ~q~n", [P, N, R]), fail ; true )).
+
+% the check is not vacuous: it catches what the threat model excludes
+test_colp_forbidden_arguments_are_caught :-
+    forall(member(R, [run(smartctl, ['-t', long, '/dev/sda']), run(smartctl, ['-s', off, '/dev/sda']),
+                      run(smartctl, ['--set=standby,now', '/dev/sda']), run(smartctl, ['-X', '/dev/sda']),
+                      run(zpool, [scrub, tank]), run(zpool, [clear, tank]),
+                      run(ip, [link, set, eth0, down]), run(sysctl, ['kern.securelevel=0']),
+                      run(ifconfig, [re0, down]), run(docker, [ps]), run(sh, ['-c', x])]),
+           t_colp_forbidden(R)).
+
+% every file read is in the path allowlist, every program in the platform's binary table
+% with absolute paths only
+test_colp_allowlist_files_and_binaries :-
+    forall(( t_colp_spec(_, _, S), t_colp_part(S, file(F)) ), collector_file_allowed(F)),
+    forall(( t_colp_spec(P, _, S), memberchk(P, [linux, freebsd, darwin]), t_colp_part(S, run(B, _)) ),
+           ( collector_call(P, binary, [B, _]) -> true ; format("no binary ~w on ~w~n", [B, P]), fail )),
+    forall(( t_colp_spec(posix, _, S), t_colp_part(S, run(B, _)) ), collector_posix_binary(B, _)),
+    forall(( t_colp_spec(any, _, S), t_colp_part(S, run(B, _)) ),
+           forall(member(P, [linux, freebsd, darwin]), collector_call(P, binary, [B, _]))),
+    forall(( member(P, [posix, linux, freebsd, darwin]), collector_call(P, binary, [_, Path]) ),
+           atom_concat('/', _, Path)).
+
+% smartctl gets a device that exists and a type of the fixed set only
+test_colp_smart_device_checks :-
+    collector_smart_scan(['{"devices": [{"name": "/dev/sda", "type": "sat"},',
+                          '{"name": "/dev/sdb", "type": "megaraid,0"},',
+                          '{"name": "/dev/-t", "type": "sat"},',
+                          '{"name": "/dev/../etc/x", "type": "sat"},',
+                          '{"name": "/dev/ada0", "type": "atacam"}]}'],
+                         [smart_device(sda, sat), smart_device(ada0, atacam)]).
 
 test_colp_every_platform_implements_the_interface :-
     forall(member(P, [linux, freebsd, darwin]),
