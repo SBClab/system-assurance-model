@@ -35,6 +35,8 @@ collector_freebsd_binary(jls, '/usr/sbin/jls').
 collector_freebsd_binary(netstat, '/usr/bin/netstat').
 collector_freebsd_binary(iostat, '/usr/sbin/iostat').
 collector_freebsd_binary(smartctl, '/usr/local/sbin/smartctl').
+collector_freebsd_binary(git, '/usr/local/bin/git').    % sam-publish
+collector_freebsd_binary('ssh-keygen', '/usr/bin/ssh-keygen').
 
 collector_freebsd_key_source(os_name, os_version).
 collector_freebsd_key_source(os_version, os_version).

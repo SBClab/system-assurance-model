@@ -1,6 +1,6 @@
 % collector_cli.pl: the `sam-collect` command line (issue #6, docs/architecture/collector-interface.md).
 %
-%   sam-collect [--host-id host:NAME] [--telemetry [--interval SECONDS]] [--capture DIR | --replay DIR]
+%   sam-collect [--host-id host:NAME] [--telemetry [--interval SECONDS]] [--capture DIR | --replay DIR] [--spool DIR]
 %   sam-collect --version | --help
 %
 % Prints one canonical snapshot (JSON, schema 1.0) of this machine's hardware
@@ -13,6 +13,8 @@
 % format of the parser test fixtures); DIR is the only thing the collector writes.
 % --replay DIR runs no command: it reads the output stored by --capture and produces
 % the snapshot of the host it was captured on (offline analysis, parser tests).
+% --spool DIR writes the snapshot and the observer's record of the run into the spool of
+% sam-publish instead of standard output (collector_spool.pl), replacing the previous entry.
 % A binary built with an observer configuration (make collect OBSERVER_URL=...,
 % collectors/common/observer_config.pl) uses its embedded host id and refuses another
 % --host-id; --version shows the configuration.
@@ -34,13 +36,20 @@ collector_cli_(['--version'], 0, '') :- !,
     format('sam-collect ~w~n~w~n', [V, C]).
 collector_cli_(Args, Code, Err) :-
     collector_options(Args, Options, Runner), !,
-    collector_collect(Options, Runner, Snapshot, Errors),
-    collector_write_json(user_output, Snapshot), nl(user_output),
+    (   memberchk(spool(Dir), Options)                  % a private TMPDIR in the spool
+    ->  collector_make_dirs(Dir), collector_spool_file(Dir, tmp, Tmp), collector_use_tmpdir(Tmp)
+    ;   true
+    ),
+    collector_collect(Options, Runner, Snapshot, Errors, Names),
+    (   memberchk(spool(Dir), Options)
+    ->  collector_spool_write(Dir, Snapshot, Errors, Names)
+    ;   collector_write_json(user_output, Snapshot), nl(user_output)
+    ),
     collector_error_lines(Errors, Err),
     (   member(error(_, _, required, _, _), Errors) -> Code = 1 ; Code = 0 ).
 collector_cli_(_, 2, Usage) :- collector_usage(Usage).
 
-collector_usage('usage: sam-collect [--host-id host:NAME] [--telemetry [--interval SECONDS]] [--capture DIR | --replay DIR]\n       sam-collect --version | --help\n').
+collector_usage('usage: sam-collect [--host-id host:NAME] [--telemetry [--interval SECONDS]] [--capture DIR | --replay DIR] [--spool DIR]\n       sam-collect --version | --help\n').
 
 % collector_options(+Args, -Options, -Runner)
 collector_options(Args, Options, Runner) :- collector_options_(Args, [], Options, real, Runner).
@@ -62,6 +71,8 @@ collector_options_(['--capture', Dir|T], O0, O, _, R) :- !,
     collector_options_(T, O0, O, capture(Dir), R).
 collector_options_(['--replay', Dir|T], O0, O, _, R) :- !,
     collector_options_(T, O0, O, fixture(Dir), R).
+collector_options_(['--spool', Dir|T], O0, O, R0, R) :- !,
+    collector_options_(T, [spool(Dir)|O0], O, R0, R).
 
 collector_error_lines([], '').
 collector_error_lines([error(_, Line, Required, Kind, Detail)|T], Err) :-

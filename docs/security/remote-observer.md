@@ -83,7 +83,7 @@ These are not part of the set and must not be added without a new security revie
 
 Device nodes are opened only by `smartctl`. `board_serial` is readable by root only; the observer gets no `CAP_DAC_READ_SEARCH`, so the serial number is reported as unknown.
 
-**Fixed environment.** Every command runs with `LC_ALL=C`, a fixed `PATH` (for programs the binaries themselves start), and nothing else inherited. The locale matters for correctness too: parsers expect the C locale output.
+**Fixed environment.** Every command runs with `LC_ALL=C`, a fixed `PATH` (for programs the binaries themselves start), `TMPDIR` set to a private directory of the observer, and nothing else inherited. The private directory is `SPOOL/tmp` for `sam-collect --spool` and `STATE/tmp` for `sam-publish`; `collectors/native/collector_spawn.c` creates it with mode 0700 and accepts an existing one only if it is a directory, not a link, owned by the observer's user (group and other permissions are removed). Without a spool `TMPDIR` is `/nonexistent`: a program that wants temporary space fails visibly. No program ever falls back to a shared `/tmp`, which may be readable by others or, as on one test host, not writable at all. The locale matters for correctness too: parsers expect the C locale output.
 
 ## Limits, timeouts and errors
 
@@ -132,13 +132,25 @@ A host that stops publishing becomes stale: "no fresh observation" is itself a f
 
 ## Git hardening (sam-publish)
 
+Implemented in `collectors/common/collector_publish.pl` (binary `sam-publish`, built next to `sam-collect` by a configured `make collect`):
+
+```text
+sam-collect --telemetry --spool /var/lib/sam/spool          (sam-observe)
+sam-publish --spool /var/lib/sam/spool --state /var/lib/sam/repo \
+            --token $CREDENTIALS_DIRECTORY/token --key $CREDENTIALS_DIRECTORY/signing-key   (sam-publish)
+```
+
+The spool (`collectors/common/collector_spool.pl`) holds one entry: `snapshot.json` and `observe.json`, the observer's record of the run (host id, `generated_at`, schema and observer version, `complete`, the operations with their status, SHA-256 and size of the snapshot). The publisher checks the record and the digest; a mismatch (the observer is writing, or the spool was changed) publishes nothing. Exit codes: 0 published or nothing new, 1 rejected or failed (logged), 2 usage or configuration error.
+
 git reads configuration from `/etc/gitconfig`, `~/.gitconfig`, the repository, includes and the environment, and several settings run programs or weaken TLS. The publisher therefore controls all of it:
 
-- **Push only.** A bare repository; the commit is built with plumbing (`hash-object -w`, `mktree`, `commit-tree`, `update-ref`) and sent with `push`. No clone, no fetch, no checkout, no working tree: nothing the server sends is checked out, and no filters, hooks or submodules run. The parent is the locally recorded last commit.
-- **Environment.** Empty, plus `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `HOME=/nonexistent`, `LC_ALL=C`.
-- **Forced settings** (command-line `-c`, which take precedence over every file): `http.sslVerify=true`, `http.sslCAInfo=<shipped CA>`, `http.pinnedPubkey=sha256//<key>`, `protocol.allow=never`, `protocol.https.allow=always`, `http.followRedirects=false`, `http.proxy=`, `credential.helper=`, `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `transfer.fsckObjects=true`, `gpg.format=ssh`, `commit.gpgSign=true`.
+- **Push only.** A bare repository (`STATE/repo.git`, created with `init --bare --template=`: no sample hooks); the commit is built with plumbing (`hash-object -w --no-filters`, `mktree` for `observations/<label>/{commit.json,snapshot.json}`, `commit-tree -S`, `update-ref`) and sent with `push --porcelain URL <commit>:refs/heads/obs/<label>`. No clone, no fetch, no checkout, no working tree, no remote in the configuration: nothing the server sends is checked out, and no filters, hooks or submodules run. The commit message is `sam-publish <host id> seq <n>`.
+- **Sequence and parent.** `STATE/state.json` records `seq`, the commit, `generated_at` and the snapshot digest of the last successful push, written (through a rename) only after it. The next commit has `seq` + 1 and that commit as its parent. The same snapshot again is "nothing new"; a snapshot with an older `generated_at` is refused; an unreadable state stops the run (the parent is never guessed). A push the server rejects because it is not a fast-forward (the branch was rewritten, or another writer) stops the run and is logged; the publisher never fetches, merges or forces, and the state stays as it was. A failed push (network, TLS, pin, token) records nothing either; the next run builds the commit again from the newest spool entry.
+- **Bounded repository.** After a push the repository keeps only the pushed commit: it is written to `repo.git/shallow` and `git prune --expire=now` removes everything else, so the repository holds 6 objects however long the observer runs. The prune at the start of every run removes what failed attempts left. The server keeps the full history.
+- **Environment.** Empty, plus `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_ATTR_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0` (never prompt), `HOME=/nonexistent`, `LC_ALL=C`, `PATH=/usr/bin:/bin` and `TMPDIR=STATE/tmp`, the private directory of [Fixed environment](#binaries-arguments-and-paths) (signing hands the commit to `ssh-keygen` in a temporary file). git and `ssh-keygen` come from the platform's binary table by absolute path.
+- **Forced settings** (command-line `-c`, which take precedence over every file): `http.sslVerify=true`, `http.sslCAInfo=<shipped CA>`, `http.pinnedPubkey=sha256//<key>`, `protocol.allow=never`, `protocol.https.allow=always`, `http.followRedirects=false`, `http.proxy=`, `credential.helper=`, `core.askPass=`, `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `transfer.fsckObjects=true`, `gpg.format=ssh`, `gpg.ssh.program=<absolute ssh-keygen>`, `user.signingKey=<key file>`, `commit.gpgSign=true`, `user.name=sam-publish`, `user.email=sam-publish@<label>.invalid` (`publish_git_config/2`; the CA is written to `STATE/ca.pem` from the embedded bundle).
 - **Host id, repository URL, CA and pin are compiled in.** `make collect OBSERVER_URL=... OBSERVER_HOST_ID=... OBSERVER_PIN=... OBSERVER_CA=...` runs `scripts/embed_observer_config.pl`, which validates the values and writes `build/observer_config_data.pl`; the binary links it (`collectors/common/observer_config.pl`). The file is per host and never committed, and it is linked only in the run that wrote it. Accepted: only `https://` URLs, without user, query, fragment or `/../`; pins in the curl format `sha256//<base64>`, several separated by `;` for a key change; a CA bundle of PEM certificates only (no key or other text, at most 64 KiB); `host:<label>`. Any error fails the build. The values cannot be changed on the host without replacing the binary; `sam-collect --version` shows them. A configured binary uses its host id and refuses another `--host-id`.
-- **Credential.** A Forgejo token with write access to the observations repository only, one per host. It is passed through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0` (`http.extraHeader`), never on the command line, where every local user can read it. On systemd it comes from `LoadCredential=`. The signing key is handled the same way.
+- **Credential.** A Forgejo token with write access to the observations repository only, one per host. It is passed through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0` (`http.extraHeader: Authorization: token <token>`), in the environment of the push only, never on the command line, where every local user can read it. The token file holds one token of letters, digits and `. _ -`. On systemd it comes from `LoadCredential=`. The signing key is handled the same way: `ssh-keygen -Y sign` reads it (`--key`); the publisher itself never reads it.
 
 ## Deployment
 
@@ -217,6 +229,8 @@ Persistent=true
 ```
 
 To verify in #18: whether NVMe SMART needs `CAP_SYS_ADMIN` (the NVMe admin pass-through ioctl), whether GNU Prolog binaries run under `MemoryDenyWriteExecute=yes`, and the exact `DeviceAllow` classes. The units use no group membership: the `disk` group (raw write to every disk) and the `docker` group are both root-equivalent on Debian.
+
+**AppArmor (Ubuntu and derivatives).** Some Ubuntu-based systems ship a profile for `/usr/bin/ssh-keygen` (`/etc/apparmor.d/ssh-keygen`, seen on Bianbu 3.0, riscv64) that lets it write only under `~/.ssh`, `/etc/ssh` and `/tmp/snapd*`. Signing then fails: `ssh-keygen -Y sign` must read the key from the credentials directory and write its signature next to git's temporary file in `STATE/tmp`. Such hosts need a local rule in `/etc/apparmor.d/local/ssh-keygen`, e.g. `/run/credentials/sam-publish.service/signing-key r,` and `/var/lib/sam/repo/tmp/** rw,` (to be verified with the deployment of #18). Debian has no such profile; FreeBSD has no AppArmor.
 
 On NixOS the same units come from a NixOS module; the binary is built by a derivation that embeds the store paths of its tools and the repository configuration.
 

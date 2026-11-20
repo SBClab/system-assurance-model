@@ -8,8 +8,10 @@
  * on a pipe. The parent reads at most max_bytes, enforces the timeout (SIGTERM, then
  * SIGKILL after the grace period) and reaps the child.
  *
- * collector_spawn_c(+Argv, +Env, +MaxBytes, +TimeoutS, +GraceS, -Status, -Codes)
+ * collector_spawn_c(+Argv, +Env, +Input, +MaxBytes, +TimeoutS, +GraceS, -Status, -Codes)
  *   Argv, Env: atoms whose fields are separated by the code 0x1F (unit separator)
+ *   Input:     standard input of the program (at most MAX_INPUT bytes; '': /dev/null),
+ *              e.g. the tree of git mktree
  *   Status:    exit status N (128 + signal if killed by a signal, 127 if execve failed),
  *              or the atom timeout or oversize; Codes is [] then
  */
@@ -19,6 +21,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -28,6 +31,7 @@
 
 #define SEP 0x1f
 #define MAX_FIELDS 64
+#define MAX_INPUT 16384        /* fits a pipe buffer: written before the output is read */
 
 /* split a copy of s at SEP into v (NULL-terminated); NULL if there are too many fields */
 static char **split(char *s, char **v)
@@ -102,9 +106,11 @@ static PlTerm codes(const unsigned char *buf, size_t n)
   return t;
 }
 
-PlBool collector_spawn_c(char *argv_s, char *env_s, PlLong max_bytes, PlLong timeout_s,
+PlBool collector_spawn_c(char *argv_s, char *env_s, char *input, PlLong max_bytes, PlLong timeout_s,
                          PlLong grace_s, PlTerm *status, PlTerm *out)
 {
+  size_t in_len = strlen(input);
+  int in[2] = { -1, -1 };
   char *a = strdup(argv_s), *e = strdup(env_s);
   char *argv[MAX_FIELDS + 1], *envp[MAX_FIELDS + 1];
   unsigned char *buf = NULL;
@@ -114,8 +120,10 @@ PlBool collector_spawn_c(char *argv_s, char *env_s, PlLong max_bytes, PlLong tim
   pid_t pid;
 
   if (!a || !e || !split(a, argv) || !split(e, envp) || argv[0][0] != '/'
+      || in_len > MAX_INPUT || (in_len > 0 && pipe(in) < 0)
       || max_bytes < 0 || (buf = malloc((size_t) max_bytes + 1)) == NULL || pipe(fd) < 0)
     {
+      if (in[0] >= 0) { close(in[0]); close(in[1]); }
       free(a); free(e); free(buf);
       return PL_FALSE;
     }
@@ -124,6 +132,7 @@ PlBool collector_spawn_c(char *argv_s, char *env_s, PlLong max_bytes, PlLong tim
   if (pid < 0)
     {
       close(fd[0]); close(fd[1]);
+      if (in_len > 0) { close(in[0]); close(in[1]); }
       free(a); free(e); free(buf);
       return PL_FALSE;
     }
@@ -131,7 +140,7 @@ PlBool collector_spawn_c(char *argv_s, char *env_s, PlLong max_bytes, PlLong tim
     {
       int null = open("/dev/null", O_RDWR), i;
 
-      if (null < 0 || dup2(null, 0) < 0 || dup2(fd[1], 1) < 0 || dup2(null, 2) < 0)
+      if (null < 0 || dup2(in_len > 0 ? in[0] : null, 0) < 0 || dup2(fd[1], 1) < 0 || dup2(null, 2) < 0)
         _exit(127);
       for (i = 3; i < 1024; i++)    /* nothing of the observer leaks into the program */
         close(i);
@@ -140,6 +149,16 @@ PlBool collector_spawn_c(char *argv_s, char *env_s, PlLong max_bytes, PlLong tim
     }
 
   close(fd[1]);
+  if (in_len > 0)
+    {
+      /* SIGPIPE if the program exits without reading: ignored, the status tells */
+      void (*old)(int) = signal(SIGPIPE, SIG_IGN);
+      ssize_t w = write(in[1], input, in_len);
+
+      (void) w;
+      close(in[0]); close(in[1]);
+      signal(SIGPIPE, old);
+    }
   deadline = now_ms() + timeout_s * 1000;
   for (;;)
     {
@@ -198,5 +217,23 @@ PlBool collector_spawn_c(char *argv_s, char *env_s, PlLong max_bytes, PlLong tim
   *out = result == 0 ? codes(buf, len) : codes(buf, 0);
 
   free(a); free(e); free(buf);
+  return PL_TRUE;
+}
+
+/* collector_private_dir(+Path): Path is a directory only this user can use, for TMPDIR
+ * of the programs the observer starts (docs/security/remote-observer.md#binaries-arguments-and-paths).
+ * Created with mode 0700 if missing. An existing one must be a directory, not a
+ * symbolic link, owned by this user; group and other permissions are removed. Fails
+ * otherwise: a temporary directory another user controls is never used. */
+PlBool collector_private_dir(char *path)
+{
+  struct stat st;
+
+  if (mkdir(path, 0700) < 0 && errno != EEXIST)
+    return PL_FALSE;
+  if (lstat(path, &st) < 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid())
+    return PL_FALSE;
+  if ((st.st_mode & 077) != 0 && chmod(path, 0700) < 0)
+    return PL_FALSE;
   return PL_TRUE;
 }

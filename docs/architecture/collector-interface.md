@@ -37,7 +37,10 @@ allowlist ──▶ runner ──▶ parser ──▶ items ──▶ normalizer
 | `collectors/common/collector.pl` | The common logic: detect the platform, run the allowlist, parse, record failures |
 | `collectors/common/collector_run.pl` | Command specs, the file allowlist, limits; runners `real`, `fixture(Dir)`, `capture(Dir)` |
 | `collectors/native/collector_spawn.c` | Runs one program without a shell: absolute path, fixed environment, timeout, output limit (linked through the gplc foreign interface) |
+| `collectors/native/collector_sha256.c` | SHA-256 of a file, for the commit record of the spool (own implementation, see [development.md](../development.md#native-code)) |
 | `collectors/common/observer_config.pl` | The configuration an observer binary embeds (host id, repository URL, CA, pin, binary paths): validation for `scripts/embed_observer_config.pl`, lookup |
+| `collectors/common/collector_spool.pl` | The spool between `sam-collect --spool` and `sam-publish`: one entry, written through renames, checked by digest |
+| `collectors/common/collector_publish.pl`, `scripts/publish_main.pl` | `sam-publish`: one signed commit per spool entry, pushed with git plumbing and forced settings ([security/remote-observer.md](../security/remote-observer.md#git-hardening-sam-publish)) |
 | `collectors/common/collector_normalize.pl` | Items to entities, relationships and facts; unknown facts and their reasons |
 | `collectors/common/collector_text.pl`, `_posix.pl`, `_bsd.pl` | Text tools; parsers shared by platforms (`uname`, mounts, `df`, `zpool`, NixOS containers; `sysctl` and `ifconfig` for the BSD family) |
 | `collectors/common/collector_json.pl`, `collector_cli.pl` | Streaming JSON output; the command line |
@@ -107,7 +110,7 @@ Sizes are exact bytes. `platform_data` keeps the original platform-specific data
 ## Read-only guarantee
 
 - Every command spec is fixed in the source (the allowlist). No input, host name or command output is ever put into an argument; the one exception, the device and type of `smartctl -d TYPE /dev/DEV`, come from `smartctl --scan` and must be a safe word, an existing node under `/dev` and a type of a fixed set (`collector_smart.pl`).
-- No shell. GNU Prolog's `popen/3` and `exec/5` run `$SHELL -c` (the shell named by the environment), so programs are started by `collectors/native/collector_spawn.c`: `execve` with the absolute path of the platform's binary table, the environment `LC_ALL=C` and a fixed `PATH` only, standard input and error on `/dev/null`.
+- No shell. GNU Prolog's `popen/3` and `exec/5` run `$SHELL -c` (the shell named by the environment), so programs are started by `collectors/native/collector_spawn.c`: `execve` with the absolute path of the platform's binary table, the environment `LC_ALL=C`, a fixed `PATH` and a private `TMPDIR` only (`/nonexistent` without a spool), standard input and error on `/dev/null`.
 - Files of `/proc`, `/sys` and `/etc/os-release` are read by the collector itself, only paths of `collector_file_allowed/1`; a `*` never matches a name starting with a dot.
 - Limits: 30 s per program (`smartctl` 60 s; `SIGTERM`, then `SIGKILL` after 5 s), 4 MiB of output per program or file, 4096 bytes per line (one string in the snapshot). A program killed by a limit gives no data.
 - `tests/test_collector_pipeline.pl` holds the golden list of every spec (a change needs a security review), checks that no spec has a state-changing argument (SMART tests and settings, `zpool scrub`, `ip ... set`, `sysctl name=value`, ...) and that every program has an absolute path.

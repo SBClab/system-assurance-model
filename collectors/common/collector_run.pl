@@ -39,11 +39,26 @@ collector_limit(output_bytes, 4194304).   % of one command or file
 collector_limit(string_bytes, 4096).      % of one line, i.e. of one string in the snapshot
 collector_limit(timeout_s, 30).
 collector_limit(smartctl_timeout_s, 60).
+collector_limit(git_timeout_s, 120).      % sam-publish: a push over a slow link
 collector_limit(grace_s, 5).              % SIGTERM to SIGKILL
 
 % The whole environment of every program: the parsers expect the C locale; PATH only
-% serves programs the binaries themselves start.
-collector_env(['LC_ALL=C', 'PATH=/usr/bin:/bin:/usr/sbin:/sbin']).
+% serves programs the binaries themselves start; TMPDIR is a private directory of the
+% observer (collector_use_tmpdir/1), never an inherited or shared /tmp: /nonexistent
+% until one is set, so a program that wants temporary space fails visibly.
+collector_env(['LC_ALL=C', 'PATH=/usr/bin:/bin:/usr/sbin:/sbin', T]) :-
+    collector_tmpdir(D), atom_concat('TMPDIR=', D, T).
+
+collector_tmpdir(D) :-
+    g_read(collector_tmpdir, D0),
+    (   atom(D0), D0 \== [] -> D = D0 ; D = '/nonexistent' ).
+
+% collector_use_tmpdir(+Dir): make Dir private (mode 0700, ours, not a link:
+% collectors/native/collector_spawn.c) and the TMPDIR of every program from now on.
+collector_use_tmpdir(Dir) :-
+    (   collector_private_dir(Dir) -> g_assign(collector_tmpdir, Dir)
+    ;   collector_fatal('~w cannot be a private temporary directory (not ours, or a link)', [Dir])
+    ).
 
 % The files read directly, never through cat, grep, tr or ls (Linux; FreeBSD and macOS
 % read no files).
@@ -75,14 +90,9 @@ collector_exec(Platform, Spec, result(Status, Lines)) :-
 
 % collector_do(+Platform, +Spec, -Status, -Lines)
 collector_do(Platform, run(Bin, Args), Status, Lines) :- !,
-    (   collector_binary_path(Platform, Bin, Path), collector_fields([Path|Args], A)
-    ->  collector_env(Env), collector_fields(Env, E),
-        collector_timeout(Bin, T),
-        collector_limit(output_bytes, Max), collector_limit(grace_s, G),
-        collector_spawn_c(A, E, Max, T, G, Status, Codes),
-        collector_codes_lines(Codes, Lines)
-    ;   Status = 127, Lines = []
-    ).
+    collector_env(Env),
+    collector_spawn(Platform, Bin, Args, Env, '', Status, Lines).
+
 collector_do(Platform, seq(Specs), Status, Lines) :- !,
     findall(S-L, ( member(Spec, Specs), collector_do(Platform, Spec, S, L) ), Rs),
     (   member(S-_, Rs), S \== 0 -> Status = S ; Status = 0 ),
@@ -112,10 +122,23 @@ collector_do(_, files(Patterns), Status, Lines) :- !,
 collector_do(_, exists(Patterns), 0, Lines) :-
     findall(F, ( member(P, Patterns), collector_glob(P, Fs), member(F, Fs) ), Lines).
 
+% collector_spawn(+Platform, +Bin, +Args, +Env, +Input, -Status, -Lines): run the program
+% Bin of the binary table with Args, exactly the environment Env (a list of NAME=value)
+% and Input on standard input ('': /dev/null). The publisher passes its own environment.
+collector_spawn(Platform, Bin, Args, Env, Input, Status, Lines) :-
+    (   collector_binary_path(Platform, Bin, Path), collector_fields([Path|Args], A), collector_fields(Env, E)
+    ->  collector_timeout(Bin, T),
+        collector_limit(output_bytes, Max), collector_limit(grace_s, G),
+        collector_spawn_c(A, E, Input, Max, T, G, Status, Codes),
+        collector_codes_lines(Codes, Lines)
+    ;   Status = 127, Lines = []
+    ).
+
 collector_read_result(oversize, oversize, []).
 collector_read_result(codes(Cs), 0, Lines) :- collector_codes_lines(Cs, Lines).
 
 collector_timeout(smartctl, T) :- !, collector_limit(smartctl_timeout_s, T).
+collector_timeout(git, T) :- !, collector_limit(git_timeout_s, T).
 collector_timeout(_, T) :- collector_limit(timeout_s, T).
 
 % collector_binary_path(+Platform, +Bin, -Path): the path embedded in the binary

@@ -97,12 +97,32 @@ test_colc_exec_large_output :-
 % output is cut at the limit; neither gives data
 test_colc_exec_timeout_and_oversize :-
     collector_fields(['/bin/sleep', '10'], A), collector_env(Env), collector_fields(Env, E),
-    collector_spawn_c(A, E, 100, 1, 1, timeout, []),
+    collector_spawn_c(A, E, '', 100, 1, 1, timeout, []),
     collector_fields(['/bin/sh', '-c', 'trap "" TERM; sleep 10'], A2),
-    collector_spawn_c(A2, E, 100, 1, 1, timeout, []),
+    collector_spawn_c(A2, E, '', 100, 1, 1, timeout, []),
     collector_do(test, run(yes, []), oversize, []),
     collector_outcome(timeout, true, error(timeout, _)),
     collector_outcome(oversize, true, error(oversize, _)).
+
+% TMPDIR is private: /nonexistent by default, else a directory with mode 0700 that is ours
+% and not a link; an existing one loses group and other permissions
+test_colc_private_tmpdir :-
+    g_read(collector_tmpdir, Saved),
+    g_assign(collector_tmpdir, 0),
+    collector_env(E0), memberchk('TMPDIR=/nonexistent', E0),
+    shell('rm -rf build/test-priv && mkdir -p build/test-priv/open && chmod 777 build/test-priv/open && ln -s /tmp build/test-priv/link', 0),
+    collector_private_dir('build/test-priv/new'),
+    shell('ls -ld build/test-priv/new | grep -q "^drwx------"', 0),
+    collector_private_dir('build/test-priv/open'),
+    shell('ls -ld build/test-priv/open | grep -q "^drwx------"', 0),
+    \+ collector_private_dir('build/test-priv/link'),
+    \+ collector_private_dir('build/no-such-dir/x'),
+    catch(( collector_use_tmpdir('build/test-priv/link'), Ok = false ), error(collector_fatal(_), _), Ok = true),
+    Ok == true,
+    collector_use_tmpdir('build/test-priv/new'),
+    collector_do(test, run(env, []), 0, Env), memberchk('TMPDIR=build/test-priv/new', Env),
+    g_assign(collector_tmpdir, Saved),
+    shell('rm -rf build/test-priv', 0).
 
 % a field separator inside an argument is refused (it would split the argument)
 test_colc_exec_refuses_separator :-
@@ -160,6 +180,28 @@ test_colc_capture_then_replay :-
     collector_store('build/test-capture/a/b', t2, result(timeout, [])),
     collector_run(fixture('build/test-capture/a/b'), test, t2, _, result(timeout, [])),
     shell('rm -rf build/test-capture', 0).
+
+% --- SHA-256 (collectors/native/collector_sha256.c, docs/development.md#native-code) ------
+
+% the FIPS 180-2 / NIST CAVS examples: empty, one block, the 448- and 896-bit messages
+% (padding into a second block) and one million times "a" (many blocks)
+t_colc_sha(Codes, Want) :-
+    F = 'build/test-sha256.bin',
+    open(F, write, S, [type(binary)]), forall(member(B, Codes), put_byte(S, B)), close(S),
+    collector_sha256_file(F, Got, Bytes), delete_file(F),
+    length(Codes, Bytes),
+    ( Got == Want -> true ; format("sha256 of ~w bytes: ~w, want ~w~n", [Bytes, Got, Want]), fail ).
+
+test_colc_sha256_nist_vectors :-
+    t_colc_sha([], e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855),
+    t_colc_sha("abc", ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad),
+    t_colc_sha("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+               '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1'),
+    t_colc_sha("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
+               cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1),
+    length(A, 1000000), maplist(=(0'a), A),
+    t_colc_sha(A, cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0),
+    \+ collector_sha256_file('build/no-such-file', _, _).
 
 % --- JSON writer ------------------------------------------------------------------
 

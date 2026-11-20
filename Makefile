@@ -50,6 +50,7 @@ NATIVE_C = collectors/native/*.c
 
 SAM = build/sam$(SUFFIX)
 COLLECT = build/sam-collect$(SUFFIX)
+PUBLISH = build/sam-publish$(SUFFIX)
 
 .PHONY: all sam sam-test system system-test collect collect-test check embed build-data validate-system tla-check tla-system tla-system-test clean docker-check docker-sam docker-sam-test docker-system-test docker-collect docker-collect-test docker-embed
 
@@ -77,7 +78,8 @@ sam: build-data
 
 # The observer configuration (collectors/common/observer_config.pl): with OBSERVER_URL
 # set, scripts/embed_observer_config.pl validates the values and the binary embeds them;
-# without it the binary is unconfigured (a development build). The data file is
+# without it the binary is unconfigured (a development build). A configured build also links
+# the publisher, build/sam-publish (collectors/common/collector_publish.pl). The data file is
 # written and linked in the same run only, so no other host's configuration is reused.
 OBSERVER_DATA = build/observer_config_data.pl
 
@@ -91,7 +93,11 @@ collect: build-data
 	  cfg=$(OBSERVER_DATA); echo "observer configuration: $(OBSERVER_HOST_ID), $(OBSERVER_URL)"; \
 	fi; \
 	echo "$(GPLC) -o $(COLLECT) scripts/collect_main.pl $(ENGINE) $(BUILD_DATA) $$cfg collectors/*/*.pl $(NATIVE_C) $(LIBS)"; \
-	$(GPLC) -o $(COLLECT) scripts/collect_main.pl $(ENGINE) $(BUILD_DATA) $$cfg collectors/*/*.pl $(NATIVE_C) $(LIBS)
+	$(GPLC) -o $(COLLECT) scripts/collect_main.pl $(ENGINE) $(BUILD_DATA) $$cfg collectors/*/*.pl $(NATIVE_C) $(LIBS) && \
+	if [ -n "$$cfg" ]; then \
+	  echo "$(GPLC) -o $(PUBLISH) scripts/publish_main.pl ... $$cfg ..."; \
+	  $(GPLC) -o $(PUBLISH) scripts/publish_main.pl $(ENGINE) $(BUILD_DATA) $$cfg collectors/*/*.pl $(NATIVE_C) $(LIBS); \
+	fi
 
 # The system repository's revision and its engine pin come from git here, so that
 # sam itself runs no programs. A modified system tree (including engine/ not at the
@@ -229,13 +235,20 @@ collect-test: sam collect
 	obs=build/sam-collect-observer$(SUFFIX); \
 	ocfg="OBSERVER_URL=https://git.example.org/SBC/sam-test-observations.git OBSERVER_HOST_ID=host:observer-test OBSERVER_CA=tests/observer-ca.pem"; \
 	pin=OBSERVER_PIN=sha256//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=; \
-	if $(MAKE) collect COLLECT=$$obs $$ocfg $$pin > build/observer-build.log 2>&1; then echo "ok   build a configured observer"; \
+	if $(MAKE) collect COLLECT=$$obs PUBLISH=build/sam-publish-observer$(SUFFIX) $$ocfg $$pin > build/observer-build.log 2>&1; then echo "ok   build a configured observer"; \
 	else echo "FAIL build a configured observer (build/observer-build.log)"; fail=1; fi; \
 	if $$obs --version | grep -q "^observer: host:observer-test, https://git.example.org"; then echo "ok   --version shows the embedded configuration"; \
 	else echo "FAIL --version of the configured observer"; fail=1; fi; \
 	if $$obs --replay tests/fixtures/linux-minimal 2>/dev/null | grep -q '"id":"host:observer-test"'; then echo "ok   the embedded host id is the default"; \
 	else echo "FAIL the embedded host id is not used"; fail=1; fi; \
 	expect 2 $$obs --host-id host:other --replay tests/fixtures/linux-minimal; \
+	pub=build/sam-publish-observer$(SUFFIX); \
+	rm -rf build/test-spool; expect 0 $$obs --replay tests/fixtures/linux-minimal --spool build/test-spool; \
+	if [ -s build/test-spool/snapshot.json ] && grep -q '"snapshot_sha256":"' build/test-spool/observe.json; then echo "ok   --spool writes snapshot.json and observe.json"; \
+	else echo "FAIL --spool"; fail=1; fi; \
+	if $$pub --version 2>&1 | grep -q "^observer: host:observer-test"; then echo "ok   sam-publish --version shows the embedded configuration"; \
+	else echo "FAIL sam-publish --version"; fail=1; fi; \
+	expect 2 $$pub; expect 2 $$pub --spool build/test-spool --state build/test-state --token /nonexistent --key /nonexistent; \
 	rc=0; $(MAKE) collect COLLECT=build/sam-collect-bad$(SUFFIX) $$ocfg $$pin OBSERVER_URL=http://git.example.org/r.git > build/observer-bad.log 2>&1 || rc=$$?; \
 	if [ $$rc -ne 0 ] && grep -q "only https://" build/observer-bad.log && [ ! -f build/sam-collect-bad$(SUFFIX) ] && [ ! -f build/observer_config_data.pl ]; \
 	then echo "ok   an http:// URL fails the build"; else echo "FAIL an http:// URL did not fail the build"; fail=1; fi; \
@@ -251,9 +264,11 @@ collect-test: sam collect
 	expect 0 $(SAM) validate model build/real-telemetry.json; \
 	exit $$fail
 
+# GNU Prolog never frees atoms; the whole suite in one process needs more than the
+# default 32768 (a single run of sam, sam-collect or sam-publish does not).
 check: build-data
 	$(GPLC) -o build/check$(SUFFIX) scripts/check.pl collectors/native/*.pl $(NATIVE_C) $(LIBS)
-	build/check$(SUFFIX)
+	MAX_ATOM=131072 build/check$(SUFFIX)
 
 embed:
 	mkdir -p build

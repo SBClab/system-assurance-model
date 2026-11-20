@@ -63,6 +63,11 @@ collector_category(Platform, Category, Names) :-
 % Throws error(collector_fatal(Message), _) if the platform, the time or the host
 % identity cannot be established, or if the snapshot is not valid.
 collector_collect(Options, Runner, Snapshot, Errors) :-
+    collector_collect(Options, Runner, Snapshot, Errors, _).
+
+% collector_collect(+Options, +Runner, -Snapshot, -Errors, -Names): also the names of the
+% commands that ran, in order (for the operations of the commit record, --spool).
+collector_collect(Options, Runner, Snapshot, Errors, Names) :-
     collector_common(Runner, platform, UnameS),
     (   collector_platform(UnameS, Platform) -> true
     ;   collector_fatal('unsupported platform ~w (supported: Linux, FreeBSD, Darwin)', [UnameS])
@@ -90,6 +95,7 @@ collector_collect(Options, Runner, Snapshot, Errors) :-
     append(Common, Cmds0, Cmds1),
     append(Cmds1, TCmds, Specs),
     findall(N-T, ( member(N-S, Specs), collector_spec_text(S, T) ), Cmds),
+    findall(N, member(N-_, Specs), Names),
     Ctx = ctx(Platform, HostId, Now, Cmds),
     collector_snapshot(Ctx, Items, Results, Snapshot0),
     (   memberchk(telemetry, Options)
@@ -200,3 +206,34 @@ collector_telemetry(Platform, Runner, Cmds, Results, Items, Errors) :-
     append(R1, R2, Results),
     append(I1, I2, Items),
     append(E1, E2, Errors).
+
+% --- operations (issue #18, docs/security/remote-observer.md#operation-set) --------------
+
+% collector_operation(?Name, ?Operation): the operation a command belongs to. Every
+% command of every allowlist belongs to exactly one (tests/test_collector_pipeline.pl).
+collector_operation(N, get_os_information) :- memberchk(N, [platform, date, hostname, uname, os_release, os_version, sw_vers]), !.
+collector_operation(N, get_inventory) :-
+    memberchk(N, [cpu, memory, board, devicetree, pci, vram, modules, nics, addrs, nic_speed, nic_wireless,
+                  nixos_container, sysctl, jails, ports]), !.
+collector_operation(N, get_disk_inventory) :- memberchk(N, [disks, mounts, df]), !.
+collector_operation(zpool, get_zfs_status) :- !.
+collector_operation(N, get_cpu_telemetry) :- memberchk(N, [loadavg, uptime, temps, uptime_load]), !.
+collector_operation(meminfo, get_memory_telemetry) :- !.
+collector_operation(N, get_disk_statistics) :- memberchk(N, [diskstats, iostat]), !.
+collector_operation(N, get_network_statistics) :- memberchk(N, [netdev, netstat]), !.
+collector_operation(N, get_smart_health) :- atom(N), atom_concat(smart_, _, N).
+
+collector_operation_order([get_os_information, get_inventory, get_disk_inventory, get_zfs_status,
+                           get_cpu_telemetry, get_memory_telemetry, get_disk_statistics,
+                           get_network_statistics, get_smart_health]).
+
+% collector_operations(+Names, +Errors, -Ops): json([operation=Op, status=S]) for every
+% operation of which a command ran; S is ok, or the kind of the first failed command
+% of the operation (not_found, failed, unparsable, timeout, oversize).
+collector_operations(Names, Errors, Ops) :-
+    collector_operation_order(Order),
+    findall(json([operation=Op, status=S]),
+            ( member(Op, Order),
+              findall(N, ( member(N, Names), collector_operation(N, Op) ), Ns), Ns \== [],
+              (   member(N, Ns), member(error(N, _, _, Kind, _), Errors) -> S = Kind ; S = ok ) ),
+            Ops).

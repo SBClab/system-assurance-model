@@ -68,8 +68,10 @@ The equivalent without make:
 ```sh
 export PLLIB=/home/user/lib/gprolog    # adjust outside the image
 make build-data && gplc -o build/check scripts/check.pl collectors/native/*.pl collectors/native/*.c \
-  $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a && build/check
+  $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a && MAX_ATOM=131072 build/check
 ```
+
+`tests/test_publish.pl` runs real git against a local bare repository; its signed test needs `ssh-keygen` and is skipped, with a message, where there is none or where AppArmor confines it. The CI images install it (`openssh-client` in `tla/Dockerfile` and in the prolog-utilities image); until those are rebuilt the `check` job skips the test. `MAX_ATOM=131072`: GNU Prolog never frees atoms, and the whole suite in one process needs more than the default 32768.
 
 `scripts/check.pl` compiles every source under `src/` and `prolog/` with `gplc -c` (this is the lint step: GNU Prolog has no formatter or linter), then loads the sources and runs all tests. It exits non-zero on any lint failure, test failure or error. Tests run failure-driven (one `forall`), so each test's heap is reclaimed; a plain recursive loop exhausted the default stacks and appeared to hang once the suite grew. CI runs the same command. The libraries are linked explicitly; `check.pl` holds a never-called reference to them so `gplc` pulls them in although the sources are consulted at run time. The collector's C runner (`collectors/native/`) is linked, not consulted: its `foreign/1` declaration only works compiled, so that directory is not in the source list of `check.pl`.
 
@@ -96,7 +98,7 @@ In the container:
 ```sh
 docker run --rm -v "$PWD:/w" -w /w -e PLLIB=/home/user/lib/gprolog \
   --entrypoint sh ghcr.io/codiepp/prolog-utilities:latest \
-  -c 'mkdir -p build && gplc -o build/check scripts/check.pl collectors/native/*.pl collectors/native/*.c $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a && build/check'
+  -c 'mkdir -p build && gplc -o build/check scripts/check.pl collectors/native/*.pl collectors/native/*.c $PLLIB/libpltoolbox-$(uname -s).a $PLLIB/libplregexp-$(uname -s).a && MAX_ATOM=131072 build/check'
 ```
 
 ## Build the collector
@@ -119,17 +121,34 @@ make collect OBSERVER_HOST_ID=host:node-01 \
 build/sam-collect --version     # shows the embedded configuration
 ```
 
-`scripts/embed_observer_config.pl` validates the values (an invalid one fails the build) and writes `build/observer_config_data.pl`, which only this build links. Without `OBSERVER_URL` the binary is unconfigured, the normal development build. The pin is the SHA-256 of the server's public key in base64, e.g. `openssl s_client -connect HOST:443 -servername HOST < /dev/null | openssl x509 -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64`.
+`scripts/embed_observer_config.pl` validates the values (an invalid one fails the build) and writes `build/observer_config_data.pl`, which only this build links. A configured build also links `build/sam-publish`, the publisher. Without `OBSERVER_URL` the binary is unconfigured, the normal development build. The pin is the SHA-256 of the server's public key in base64, e.g. `openssl s_client -connect HOST:443 -servername HOST < /dev/null | openssl x509 -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64`.
 
 It links the same schema and validator as `sam`, so a binary needs nothing but the system's own tools at run time. One binary per platform: build it on (or for) every operating system and architecture you collect on. `make collect-test` checks the result; run it after building on a new platform (FreeBSD, Linux on arm64, riscv64 or armv7, macOS).
 
-Build requirements per platform: GNU Prolog 1.5 or later (`gplc`), the C compiler it uses (`gcc` or `cc`; `gplc` compiles `collectors/native/collector_spawn.c` with it) and the two libraries. Debian 13 and Ubuntu 24.04 have no GNU Prolog package for arm64 and riscv64 and an old one for amd64; build it from the source tarball as `ci/install-deps.sh` of prolog-utilities does. On 32-bit ARM, GNU Prolog 1.5.0 does not build in a Debian 13 container (`gplc` crashes in `Fd2C`); see the status in [collectors/linux.md](collectors/linux.md).
+Build requirements per platform: GNU Prolog 1.5 or later (`gplc`), the C compiler it uses (`gcc` or `cc`; `gplc` compiles `collectors/native/*.c` with it, see [Native code](#native-code)) and the two libraries. Debian 13 and Ubuntu 24.04 have no GNU Prolog package for arm64 and riscv64 and an old one for amd64; build it from the source tarball as `ci/install-deps.sh` of prolog-utilities does. On 32-bit ARM, GNU Prolog 1.5.0 does not build in a Debian 13 container (`gplc` crashes in `Fd2C`); see the status in [collectors/linux.md](collectors/linux.md).
 
 Both libraries can be built without SWI-Prolog: `make -C pl_toolbox libpltoolbox-$(uname -s).a` and `make -C pl_regexp libplregexp-$(uname -s).a` in the prolog-utilities tree.
 
 ### Writing tests
 
 Add `tests/test_<topic>.pl`. Every zero-arity predicate named `test_*` is a test and passes if it succeeds, so nothing else may start with `test_`. Test files contain only tests and helpers named `t_*` (unique across files, all tests share one namespace); sources are loaded first. Fixtures come from `examples/` or captured command output; unit tests never touch live infrastructure.
+
+## Native code
+
+`collectors/native/` holds the only C of the project, linked into `sam-collect`, `sam-publish` and `build/check` through the gplc foreign interface (`collector_spawn.pl` declares it; it is linked, never consulted). It needs nothing but libc:
+
+| File | Why it is C |
+|---|---|
+| `collector_spawn.c` | GNU Prolog's `popen/3` and `exec/5` run `$SHELL -c`, and `spawn/3` cannot capture output: programs are started with `execve`, an argument vector and a fixed environment, with a timeout and an output limit ([security/remote-observer.md](security/remote-observer.md#binaries-arguments-and-paths)) |
+| `collector_sha256.c` | GNU Prolog has no digest. The commit record carries the SHA-256 of the snapshot (`snapshot.sha256`, [schemas/observation-commit.schema.json](../schemas/observation-commit.schema.json)) |
+
+**SHA-256 is our own implementation, not OpenSSL's libcrypto** (decided in #18). Linking libcrypto is feasible: OpenSSL 3 with headers is present on every build host (FreeBSD base system, `libssl-dev` on Debian and Ubuntu, the CI image) except macOS, where it comes from Homebrew. It was rejected because:
+
+- **Binary size.** Linked statically, libcrypto adds several MB to every binary. Linked dynamically, the binaries are no longer self-contained: they depend on a `libcrypto.so` at run time, and hosts carry several versions side by side (the arm64 test host has 1.1 and 3).
+- **Complexity of an external dependency.** A new build requirement (`libssl-dev`, Homebrew paths in the Makefile on macOS, an input of the NixOS derivation) for about 70 lines of C.
+- **The risk is covered by tests.** The digest protects no secret, so constant time and hardware acceleration do not matter; what matters is correctness, and SHA-256 is deterministic: `test_colc_sha256_nist_vectors` checks the FIPS 180-2 examples (empty, one block, the 448- and 896-bit messages across the padding boundary, one million `a`), and the implementation was compared with `shasum -a 256` at the padding edge sizes (0, 55, 56, 63, 64, 119, 120 bytes, 1 MB).
+
+Revisit the decision if the project needs more cryptography than this one digest (signature checks run `ssh-keygen`, TLS is git's).
 
 ## Conventions
 

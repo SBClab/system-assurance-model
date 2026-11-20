@@ -37,7 +37,7 @@ jobs:
   tla:
     runs-on: nixos-amd64
     container:
-      image: code.sbclab.net/sbc/tla-ci:2
+      image: code.sbclab.net/sbc/tla-ci:3
       credentials:
         username: ${{ secrets.REGISTRY_USER }}
         password: ${{ secrets.PAT }}

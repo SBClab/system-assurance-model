@@ -4,7 +4,7 @@ Implements the [collector interface](../architecture/collector-interface.md) for
 
 ## Commands
 
-`Required` commands decide the exit code (see the interface document); a failed optional command is recorded and its facts are unknown. Programs run without a shell, by absolute path (`collector_linux_binary/2`: `/bin`, `/sbin` and `/usr/bin`, `/usr/sbin`, which also hold on merged-`/usr` systems; NixOS: the paths the observer build embeds, `OBSERVER_BINARIES`; a development build falls back to `/run/current-system/sw/bin`), with the environment `LC_ALL=C` and a fixed `PATH`. Files are read directly by the collector, from the path allowlist of `collectors/common/collector_run.pl`; "read" below is not `cat`.
+`Required` commands decide the exit code (see the interface document); a failed optional command is recorded and its facts are unknown. Programs run without a shell, by absolute path (`collector_linux_binary/2`: `/bin`, `/sbin` and `/usr/bin`, `/usr/sbin`, which also hold on merged-`/usr` systems; NixOS: the paths the observer build embeds, `OBSERVER_BINARIES`; a development build falls back to `/run/current-system/sw/bin`), with the environment `LC_ALL=C`, a fixed `PATH` and a private `TMPDIR`. Files are read directly by the collector, from the path allowlist of `collectors/common/collector_run.pl`; "read" below is not `cat`.
 
 | Name | Spec | Required | Provides |
 |---|---|---|---|
