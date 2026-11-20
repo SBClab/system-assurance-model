@@ -1,0 +1,5 @@
+# Installed with `crontab -u sam_publish`. Two minutes after sam-observe (it runs well under
+# that; if it is still running, the publisher finds a changing spool and publishes nothing).
+# The spool is read-only for this user (group sam_spool, no write permission).
+MAILTO=""
+2-57/5 * * * * /usr/bin/lockf -t 0 /var/db/sam/repo/.lock /usr/local/libexec/sam/sam-publish --spool /var/db/sam/spool --state /var/db/sam/repo --token /usr/local/etc/sam/token --key /usr/local/etc/sam/signing-key

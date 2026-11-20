@@ -1,0 +1,13 @@
+# Rules for /etc/pf.conf: the network isolation FreeBSD lacks without a namespace. By user,
+# so they apply to the two observer users only (pf matches users for tcp and udp).
+# Edit the two macros: the observations server and the name server.
+sam_server = "192.0.2.10"
+sam_dns    = "192.0.2.53"
+
+# sam-observe has no network at all
+block drop out quick proto { tcp, udp } user sam_observe
+
+# sam-publish: the git server over HTTPS and the name server, nothing else
+pass  out quick proto tcp to $sam_server port 443 user sam_publish
+pass  out quick proto { tcp, udp } to $sam_dns port 53 user sam_publish
+block drop out quick proto { tcp, udp } user sam_publish

@@ -1,0 +1,51 @@
+# sam-publish: commit, sign and push the spooled snapshot (issue #18). Network to the git
+# server only, the push token and the signing key; no devices, no capabilities.
+# The server addresses come from a drop-in (sam-publish.service.d/server.conf.example):
+# until it exists, nothing can connect.
+[Unit]
+Description=sam-publish: push the spooled snapshot to the observations repository
+Documentation=https://code.sbclab.net/SBC/system-assurance-model
+
+[Service]
+Type=oneshot
+User=sam-publish
+Group=sam-publish
+SupplementaryGroups=sam-spool
+# %d is the credentials directory: the secrets never appear in the environment or elsewhere.
+ExecStart=/usr/libexec/sam/sam-publish --spool /var/lib/sam/spool --state /var/lib/sam/repo --token %d/token --key %d/signing-key
+StateDirectory=sam/repo
+StateDirectoryMode=0700
+ReadOnlyPaths=/var/lib/sam/spool
+UMask=0077
+LoadCredential=token:/etc/sam/token
+LoadCredential=signing-key:/etc/sam/signing-key
+RuntimeMaxSec=300
+
+PrivateDevices=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+IPAddressDeny=any
+# AF_UNIX: the name service (nscd, systemd-resolved)
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+LimitCORE=0
+Nice=10
+MemoryMax=512M
+TasksMax=64

@@ -1,0 +1,6 @@
+# Copy to /etc/systemd/system/sam-publish.service.d/server.conf and edit.
+# The addresses of the git server (the observations repository) and of the name servers
+# (/etc/resolv.conf, or 127.0.0.53 with systemd-resolved). Nothing else is reachable.
+[Service]
+IPAddressAllow=192.0.2.10
+IPAddressAllow=127.0.0.53

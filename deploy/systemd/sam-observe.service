@@ -1,0 +1,58 @@
+# sam-observe: collect the hardware telemetry of this host into the spool (issue #18,
+# docs/security/remote-observer.md). Hardware access, no network, no credential.
+# Installed to /etc/systemd/system (Debian) or shipped by the NixOS package.
+# /usr/libexec/sam is replaced by the package on NixOS.
+[Unit]
+Description=sam-observe: collect hardware telemetry into the spool
+Documentation=https://code.sbclab.net/SBC/system-assurance-model
+# systemd >= 249 (Debian 12, Ubuntu 22.04). Older: start sam-publish from its own timer.
+OnSuccess=sam-publish.service
+
+[Service]
+Type=oneshot
+User=sam-observe
+Group=sam-spool
+ExecStart=/usr/libexec/sam/sam-collect --telemetry --spool /var/lib/sam/spool
+# The spool is group-readable for sam-publish (SupplementaryGroups=sam-spool there).
+StateDirectory=sam/spool
+StateDirectoryMode=0750
+UMask=0027
+RuntimeMaxSec=300
+
+# No network at all.
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+
+# Read access to disks, SMART pass-through. To verify on hardware: whether NVMe needs
+# CAP_SYS_ADMIN and the exact device classes; whether MemoryDenyWriteExecute= works for
+# gplc binaries (if not, remove it and say so in the threat model).
+DevicePolicy=closed
+DeviceAllow=block-sd r
+DeviceAllow=block-blkext r
+DeviceAllow=char-nvme r
+AmbientCapabilities=CAP_SYS_RAWIO
+CapabilityBoundingSet=CAP_SYS_RAWIO
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+LimitCORE=0
+Nice=19
+IOSchedulingClass=idle
+MemoryMax=256M
+TasksMax=16

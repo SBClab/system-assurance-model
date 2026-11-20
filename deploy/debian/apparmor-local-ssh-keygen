@@ -1,0 +1,8 @@
+# Local rules for the AppArmor profile of /usr/bin/ssh-keygen (Ubuntu and derivatives such as
+# Bianbu 3.0 ship one). Debian has no such profile; do not install this file there.
+# Install as /etc/apparmor.d/local/ssh-keygen, then: apparmor_parser -r /etc/apparmor.d/ssh-keygen
+# sam-publish lets ssh-keygen sign: it reads the key from the credentials directory and
+# writes the signature next to git's temporary file in the state directory. To be verified on
+# such a host (issue #18); paths follow deploy/systemd/sam-publish.service.
+/run/credentials/sam-publish.service/signing-key r,
+/var/lib/sam/repo/tmp/** rw,

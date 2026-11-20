@@ -1,0 +1,12 @@
+# Starts sam-observe every five minutes; sam-observe starts sam-publish when it succeeded.
+[Unit]
+Description=sam-observe every five minutes
+
+[Timer]
+OnCalendar=*:0/5
+RandomizedDelaySec=60
+# a missed run (host was off) is not repeated more than once
+Persistent=true
+
+[Install]
+WantedBy=timers.target

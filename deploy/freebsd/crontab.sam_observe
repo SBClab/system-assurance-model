@@ -1,0 +1,4 @@
+# Installed with `crontab -u sam_observe`. lockf -t 0: no second run while one is active
+# (the lock file lives in the spool, which only this user writes). Every five minutes.
+MAILTO=""
+*/5 * * * * /usr/bin/lockf -t 0 /var/db/sam/spool/.lock /usr/local/libexec/sam/sam-collect --telemetry --spool /var/db/sam/spool

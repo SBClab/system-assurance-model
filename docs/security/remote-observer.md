@@ -203,87 +203,23 @@ git reads configuration from `/etc/gitconfig`, `~/.gitconfig`, the repository, i
 
 ### Debian and NixOS (systemd)
 
-Draft of the units; #18 finalizes them and gates them on the score of `systemd-analyze security`.
+The units are files, not text in this document: [deploy/systemd/](../../deploy/systemd/) (`sam-observe.service`, `sam-publish.service`, `sam-observe.timer`), shared by Debian and NixOS. The installation for each OS, the per-host steps (build, signing key, token, `allowed_signers`) and the rotation and decommissioning procedures are in [deploy/README.md](../../deploy/README.md). What the units enforce:
 
-```ini
-# sam-observe.service
-[Unit]
-OnSuccess=sam-publish.service
+- `sam-observe`: `PrivateNetwork=yes`, `IPAddressDeny=any`, `RestrictAddressFamilies=AF_UNIX`; `DevicePolicy=closed` with read-only `DeviceAllow=` for block and NVMe devices; `CAP_SYS_RAWIO` only; spool group-readable (`sam-spool`); `RuntimeMaxSec=300`, small memory and task limits, idle I/O.
+- `sam-publish`: `PrivateDevices=yes`, no capabilities; `IPAddressDeny=any` with `IPAddressAllow=` of the git server and name server from a drop-in; token and signing key through `LoadCredential=` (`%d`), never in the environment; the spool read-only.
+- Both: `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, the kernel and clock protections, `RestrictNamespaces`, `MemoryDenyWriteExecute`, `SystemCallFilter=@system-service`. `deploy/systemd/check-security.sh` gates the exposure score.
 
-[Service]
-Type=oneshot
-User=sam-observe
-ExecStart=/usr/libexec/sam/sam-observe
-StateDirectory=sam/spool
-UMask=0077
-RuntimeMaxSec=300
-PrivateNetwork=yes
-IPAddressDeny=any
-RestrictAddressFamilies=AF_UNIX
-DevicePolicy=closed
-DeviceAllow=block-sd r
-DeviceAllow=block-blkext r
-DeviceAllow=char-nvme r
-AmbientCapabilities=CAP_SYS_RAWIO
-CapabilityBoundingSet=CAP_SYS_RAWIO
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectKernelLogs=yes
-ProtectControlGroups=yes
-ProtectClock=yes
-ProtectHostname=yes
-RestrictSUIDSGID=yes
-RestrictNamespaces=yes
-RestrictRealtime=yes
-LockPersonality=yes
-MemoryDenyWriteExecute=yes
-SystemCallArchitectures=native
-SystemCallFilter=@system-service
-Nice=19
-IOSchedulingClass=idle
-MemoryMax=256M
-TasksMax=16
-```
-
-```ini
-# sam-publish.service
-[Service]
-Type=oneshot
-User=sam-publish
-ExecStart=/usr/libexec/sam/sam-publish
-StateDirectory=sam/repo
-ReadOnlyPaths=/var/lib/sam/spool
-LoadCredential=token:/etc/sam/token
-LoadCredential=signing-key:/etc/sam/signing-key
-PrivateDevices=yes
-CapabilityBoundingSet=
-IPAddressDeny=any
-IPAddressAllow=<address of the git server>
-RestrictAddressFamilies=AF_INET AF_INET6
-# plus the protection settings of sam-observe from NoNewPrivileges= on
-```
-
-```ini
-# sam-observe.timer
-[Timer]
-OnCalendar=*:0/5
-RandomizedDelaySec=60
-Persistent=true
-```
+The deployment files are written to this specification but have not been run on a host yet; [deploy/README.md](../../deploy/README.md) lists what to verify.
 
 To verify in #18: whether NVMe SMART needs `CAP_SYS_ADMIN` (the NVMe admin pass-through ioctl), whether GNU Prolog binaries run under `MemoryDenyWriteExecute=yes`, and the exact `DeviceAllow` classes. The units use no group membership: the `disk` group (raw write to every disk) and the `docker` group are both root-equivalent on Debian.
 
 **AppArmor (Ubuntu and derivatives).** Some Ubuntu-based systems ship a profile for `/usr/bin/ssh-keygen` (`/etc/apparmor.d/ssh-keygen`, seen on Bianbu 3.0, riscv64) that lets it write only under `~/.ssh`, `/etc/ssh` and `/tmp/snapd*`. Signing then fails: `ssh-keygen -Y sign` must read the key from the credentials directory and write its signature next to git's temporary file in `STATE/tmp`. Such hosts need a local rule in `/etc/apparmor.d/local/ssh-keygen`, e.g. `/run/credentials/sam-publish.service/signing-key r,` and `/var/lib/sam/repo/tmp/** rw,` (to be verified with the deployment of #18). Debian has no such profile; FreeBSD has no AppArmor.
 
-On NixOS the same units come from a NixOS module; the binary is built by a derivation that embeds the store paths of its tools and the repository configuration.
+On NixOS the module `deploy/nixos/sam-observer.nix` installs the same units; its derivation (`package.nix`) embeds the store paths of the tools and the repository configuration.
 
 ### FreeBSD
 
-Two `rc.d`/`periodic` jobs under the users `sam_observe` and `sam_publish`, serialized with `lockf -t 0`. `devfs.rules` gives the group `sam_observe` read access to the disk nodes (`ada*`, `da*`, `nvme*`); the `operator` group is not used, since it can read every disk and more. FreeBSD has no equivalent of the systemd sandbox: no network namespace keeps `sam-observe` offline (a `pf` rule by user can), and GNU Prolog cannot use Capsicum. The isolation on FreeBSD is weaker, and the threat model says so.
+Two cron jobs (no daemon runs, so no `rc.d` service; files in [deploy/freebsd/](../../deploy/freebsd/)) under the users `sam_observe` and `sam_publish`, serialized with `lockf -t 0`. `devfs.rules` gives the group `sam_observe` read access to the disk nodes (`ada*`, `da*`, `nvme*`); the `operator` group is not used, since it can read every disk and more. FreeBSD has no equivalent of the systemd sandbox: no network namespace keeps `sam-observe` offline (a `pf` rule by user can), and GNU Prolog cannot use Capsicum. The isolation on FreeBSD is weaker, and the threat model says so.
 
 ## Assumptions and limits
 
