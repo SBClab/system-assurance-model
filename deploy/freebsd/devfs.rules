@@ -1,12 +1,18 @@
 # Appended to /etc/devfs.rules by install.sh; activated with devfs_system_ruleset="devfsrules_sam"
-# in /etc/rc.conf. The group sam_observe may read the disk nodes; the operator group is not used
-# (it can read every disk and more). To verify on hardware (issue #18):
-# - smartctl may open the node read-write (CAM pass-through, nvme ioctl). Mode 0640 then
-#   fails; do not widen it to 0660 without accepting that sam_observe can write to the disks.
+# in /etc/rc.conf. The group sam_observe gets the nodes smartctl needs (the operator group is not used).
+#
+# SECURITY: read-write access, and read-only is not enough (found on the first installation, issue #18,
+# base1, FreeBSD 14.3, smartctl 7.5). smartctl lists the disks through the CAM control device /dev/xpt0
+# and talks to ATA and SCSI disks through /dev/pass*; both are opened read-write. Whoever holds these
+# nodes can send ANY command to ANY disk (write, secure erase, firmware): sam_observe is as powerful
+# as root on the disks. The observer only runs smartctl with fixed read-only operations, but a
+# compromised sam_observe is not limited to that. FreeBSD has no narrower mechanism (no
+# capabilities, no device policy); see docs/security/remote-observer.md#freebsd. A root helper that
+# runs smartctl with fixed arguments would narrow it; not built.
+#
+# Verified on base1: SATA disks (ada*) need xpt0 and pass*; the NVMe disk (nda0) needs the controller nvme0. The ada*, da* and nvd* nodes are not needed.
 # - no include: the default ruleset shows every node, the rules below only change the permissions.
-# - which nodes it needs: ada* and da* (and /dev/pass* for CAM), nvme* (and nvd*).
 [devfsrules_sam=100]
-add path 'ada[0-9]*' mode 0640 group sam_observe
-add path 'da[0-9]*' mode 0640 group sam_observe
-add path 'nvme[0-9]*' mode 0640 group sam_observe
-add path 'nvd[0-9]*' mode 0640 group sam_observe
+add path 'xpt0' mode 0660 group sam_observe
+add path 'pass[0-9]*' mode 0660 group sam_observe
+add path 'nvme[0-9]*' mode 0660 group sam_observe

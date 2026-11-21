@@ -24,6 +24,8 @@ install -m 0555 -o root -g root "$bin/sam-collect" "$bin/sam-publish" "$d/usr/li
 install -d -m 0755 "$d/etc/systemd/system" "$d/usr/lib/sysusers.d"
 install -m 0644 "$sd/sam-observe.service" "$sd/sam-publish.service" "$sd/sam-observe.timer" "$d/etc/systemd/system/"
 install -m 0644 "$sd/sysusers.conf" "$d/usr/lib/sysusers.d/sam.conf"
+install -d -m 0755 "$d/etc/udev/rules.d"
+install -m 0644 "$sd/99-sam-observe.rules" "$d/etc/udev/rules.d/99-sam-observe.rules"
 
 # credentials directory: root only (LoadCredential= reads it as root)
 install -d -m 0700 -o root -g root "$d/etc/sam"
@@ -41,6 +43,7 @@ fi
 
 if [ -z "$d" ]; then
   systemd-sysusers /usr/lib/sysusers.d/sam.conf
+  udevadm control --reload && udevadm trigger --subsystem-match=nvme
   systemctl daemon-reload
   cat <<MSG
 next:

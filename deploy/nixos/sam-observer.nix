@@ -36,9 +36,13 @@ in
 
   config = lib.mkIf cfg.enable {
     users.groups.sam-spool = { };
+    users.groups.sam-disk = { };
     users.groups.sam-publish = { };
-    users.users.sam-observe = { isSystemUser = true; group = "sam-spool"; description = "sam-observe: hardware telemetry"; };
-    users.users.sam-publish = { isSystemUser = true; group = "sam-publish"; description = "sam-publish: pushes the snapshot"; };
+    users.users.sam-observe = { isSystemUser = true; group = "sam-spool"; extraGroups = [ "sam-disk" ]; description = "sam-observe - hardware telemetry"; };
+    users.users.sam-publish = { isSystemUser = true; group = "sam-publish"; description = "sam-publish - pushes the snapshot"; };
+
+    # read access to the NVMe controller for the group sam-disk (deploy/systemd/99-sam-observe.rules)
+    services.udev.extraRules = builtins.readFile ../systemd/99-sam-observe.rules;
 
     systemd.packages = [ package ];
     systemd.timers.sam-observe.wantedBy = [ "timers.target" ];

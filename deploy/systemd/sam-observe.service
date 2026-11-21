@@ -12,6 +12,8 @@ OnSuccess=sam-publish.service
 Type=oneshot
 User=sam-observe
 Group=sam-spool
+# read access to the disk nodes (udev rule 99-sam-observe.rules): never the disk group
+SupplementaryGroups=sam-disk
 ExecStart=/usr/libexec/sam/sam-collect --telemetry --spool /var/lib/sam/spool
 # The spool is group-readable for sam-publish (SupplementaryGroups=sam-spool there).
 StateDirectory=sam/spool

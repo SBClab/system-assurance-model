@@ -5,3 +5,4 @@
 tla/states/
 **/*.local
 obs.git
+state.json

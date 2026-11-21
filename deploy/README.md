@@ -20,7 +20,8 @@ deploy/
 │   ├── sam-observe.timer        every 5 minutes, randomized by 60 s, persistent
 │   ├── sam-publish.service.d/
 │   │   └── server.conf.example  IPAddressAllow= of the git server and the name server (edit, install as server.conf)
-│   ├── sysusers.conf            users sam-observe, sam-publish and group sam-spool
+│   ├── sysusers.conf            users sam-observe, sam-publish; groups sam-spool and sam-disk
+│   ├── 99-sam-observe.rules     udev: the NVMe controller readable (0640) for the group sam-disk, only sam-observe is in it
 │   └── check-security.sh        CI gate: systemd-analyze security --offline --threshold (needs systemd >= 250)
 ├── debian/
 │   ├── install.sh               installs programs, units, users; DESTDIR= stages without changing the host
@@ -30,7 +31,7 @@ deploy/
 │   └── sam-observer.nix         module: options, users, units from the package, address list
 └── freebsd/
     ├── install.sh               users, directories, programs, devfs rules, crontabs
-    ├── devfs.rules              the group sam_observe reads the disk nodes
+    ├── devfs.rules              the group sam_observe gets read-write access to xpt0, pass* and nvme*: root-equivalent on the disks
     ├── crontab.sam_observe      lockf -t 0 sam-collect every 5 minutes
     ├── crontab.sam_publish      lockf -t 0 sam-publish, offset by 2 minutes
     └── pf.conf.sam              pf rules by user: sam_observe has no network, sam_publish only the server
@@ -74,10 +75,10 @@ deploy/
 
 These are the open points of the ticket's deployment boxes; none of the files was run.
 
-- NVMe SMART: whether `CAP_SYS_ADMIN` or a read-write open of `char-nvme` is needed; the exact `DeviceAllow=` classes; whether `smartctl` works under `DevicePolicy=closed`.
+- NVMe SMART inside the sandbox: whether `char-nvme rw` or `CAP_SYS_ADMIN` is needed on top of the `sam-disk` group and the udev rule (outside the sandbox, as `sam-observe`, `smartctl` works on `k1` once the node is readable). SATA and SCSI disks (`/dev/sd*`) have no rule yet.
 - `MemoryDenyWriteExecute=yes` with the gplc binaries.
 - The exposure score of both units, then `SAM_SCORE_MAX` of `check-security.sh` and the CI step (not yet in `.forgejo/workflows`).
 - `sam-publish` through `IPAddressAllow=` with `systemd-resolved` and with a plain resolver.
 - AppArmor rules (path of the credentials directory, the temporary directory).
-- FreeBSD: whether `smartctl` needs write access to the nodes (mode 0640 in `devfs.rules`), the `pass*` and `nvme*` nodes, `lockf` and the crontab user files, the `pf` user rules.
+- FreeBSD: `lockf` and the crontab user files, the `pf` user rules.
 - NixOS: the build (`prologUtilities`, the `.git`-less engine revision), the `systemd.packages` units and the timer.

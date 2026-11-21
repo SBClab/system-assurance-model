@@ -1,0 +1,12 @@
+# udev: read access to the NVMe controller for the group sam-disk, which only sam-observe is in
+# (deploy/systemd/sysusers.conf, SupplementaryGroups= of sam-observe.service). Install as
+# /etc/udev/rules.d/99-sam-observe.rules, then: udevadm control --reload && udevadm trigger --subsystem-match=nvme
+#
+# Why: /dev/nvme0 is root:root 0600. DeviceAllow= in the unit only lets the cgroup open a device,
+# it does not give file permission, and CAP_SYS_RAWIO does not bypass it (found on k1, issue #18).
+# The group gets read only (0640). Not in the group disk: that is read-write on raw disks.
+#
+# Not covered: SATA and SCSI disks (/dev/sd*, root:disk 0660). Changing their group would lock out
+# the members of disk; they need an ACL (RUN+= setfacl) or membership of disk, which is write access.
+# To be decided with a host that has such disks.
+SUBSYSTEM=="nvme", KERNEL=="nvme[0-9]*", GROUP="sam-disk", MODE="0640"
