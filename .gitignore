@@ -4,3 +4,4 @@
 # TLC model-checker output
 tla/states/
 **/*.local
+obs.git

@@ -16,8 +16,8 @@ for f in sam-collect sam-publish; do [ -x "$bin/$f" ] || { echo "$bin/$f: not fo
 for g in sam_spool sam_observe sam_publish; do
   pw groupshow $g >/dev/null 2>&1 || pw groupadd $g
 done
-pw usershow sam_observe >/dev/null 2>&1 || pw useradd sam_observe -g sam_observe -d /nonexistent -s /usr/sbin/nologin -c "sam-observe: hardware telemetry"
-pw usershow sam_publish >/dev/null 2>&1 || pw useradd sam_publish -g sam_publish -G sam_spool -d /nonexistent -s /usr/sbin/nologin -c "sam-publish: pushes the snapshot"
+pw usershow sam_observe >/dev/null 2>&1 || pw useradd sam_observe -g sam_observe -d /nonexistent -s /usr/sbin/nologin -c "sam-observe - hardware telemetry"
+pw usershow sam_publish >/dev/null 2>&1 || pw useradd sam_publish -g sam_publish -G sam_spool -d /nonexistent -s /usr/sbin/nologin -c "sam-publish - pushes the snapshot"
 
 # programs: root-owned
 install -d -m 0755 -o root -g wheel /usr/local/libexec/sam

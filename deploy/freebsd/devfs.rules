@@ -3,9 +3,9 @@
 # (it can read every disk and more). To verify on hardware (issue #18):
 # - smartctl may open the node read-write (CAM pass-through, nvme ioctl). Mode 0640 then
 #   fails; do not widen it to 0660 without accepting that sam_observe can write to the disks.
+# - no include: the default ruleset shows every node, the rules below only change the permissions.
 # - which nodes it needs: ada* and da* (and /dev/pass* for CAM), nvme* (and nvd*).
 [devfsrules_sam=100]
-add include $devfsrules_unhide_all
 add path 'ada[0-9]*' mode 0640 group sam_observe
 add path 'da[0-9]*' mode 0640 group sam_observe
 add path 'nvme[0-9]*' mode 0640 group sam_observe
