@@ -6,3 +6,4 @@ tla/states/
 **/*.local
 obs.git
 state.json
+.DS_Store

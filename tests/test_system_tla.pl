@@ -17,7 +17,7 @@ test_tla_result_is_recorded :-
     t_tla('examples/systems/alpha', 'examples/tlc/alpha.json', [], M),
     t_sys_meta(M, tla, T),
     T == json([tlc_version='2.19',
-               jar_sha256='7a081106cccc86a6f739bfc1f79c0240758b08fd863b3ee9cb5634f958da73f6',
+               jar_sha256='fdffef247f563ef6edbfd44958d2a82db79e7564e07cb673262d896353fa6713',
                specification='tla/System.tla', configuration='tla/System.cfg', outcome=passed]).
 
 test_tla_without_result_is_null :-
@@ -28,7 +28,7 @@ test_tla_violation_is_an_error :-
     t_tla_error(violation, '/outcome', 'outcome is violation').
 
 test_tla_other_jar_is_an_error :-
-    t_tla_error('other-jar', '/jar_sha256', 'this engine pins 7a081106').
+    t_tla_error('other-jar', '/jar_sha256', 'this engine pins fdffef24').
 
 test_tla_other_spec_is_an_error :-
     t_tla_error('other-spec', '/specification', 'TLC checked tla/Other.tla, the manifest names tla/System.tla').
@@ -58,4 +58,4 @@ test_tla_cli :-
 test_tla_embedded_pin_is_current :-
     t_cli_codes('ext/tla2tools.jar.sha256', P), atom_codes(PT, P), sam_tlc_pin_text(PT),
     t_cli_codes('schemas/tlc-result.schema.json', S), atom_codes(ST, S), sam_tlc_result_schema_text(ST),
-    system_tlc_pin('7a081106cccc86a6f739bfc1f79c0240758b08fd863b3ee9cb5634f958da73f6').
+    system_tlc_pin('fdffef247f563ef6edbfd44958d2a82db79e7564e07cb673262d896353fa6713').
