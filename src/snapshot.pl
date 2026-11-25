@@ -25,13 +25,13 @@ snapshot_entity_type(storage).
 % types at each end of a relationship.
 snapshot_endpoints(runs_on, [service], [host, cluster]).
 snapshot_endpoints(hosted_by, [host, rack, cpu, memory, disk, network_interface, storage],
-                   [host, rack, site]).
+                   [host, rack, site, storage]).
 snapshot_endpoints(connected_to, [host, network_interface, network],
                    [host, network_interface, network]).
-snapshot_endpoints(depends_on, [service, cluster],
+snapshot_endpoints(depends_on, [service, cluster, storage],
                    [service, cluster, storage, network, host]).
 snapshot_endpoints(replicates_to, [service, storage], [service, storage]).
-snapshot_endpoints(member_of, [host, service], [cluster]).
+snapshot_endpoints(member_of, [host, service, disk, storage], [cluster, storage]).
 snapshot_endpoints(monitored_by, [host, service, cluster, storage, network], [service]).
 
 % snapshot_validate_file(+SchemaFile, +SnapshotFile, -Errors)

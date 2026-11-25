@@ -69,6 +69,20 @@ test_snapshot_rejects_relationship_target_type :-
     t_relation(runs_on, 'service:a', 'disk:d', R),
     t_error_at([A, D], [R], '/relationships/0/to').
 
+test_snapshot_accepts_storage_mapping :-
+    t_ent('disk:d', disk, D), t_ent('storage:pool', storage, P), t_ent('storage:ds', storage, S),
+    t_ent('service:zfs', service, Z), t_ent('service:jail', service, J),
+    t_relation(member_of, 'disk:d', 'storage:pool', R1),
+    t_relation(hosted_by, 'storage:ds', 'storage:pool', R2),
+    t_relation(depends_on, 'storage:pool', 'service:zfs', R3),
+    t_relation(depends_on, 'service:jail', 'storage:ds', R4),
+    t_ok([D, P, S, Z, J], [R1, R2, R3, R4]).
+
+test_snapshot_rejects_service_in_pool :-
+    t_ent('service:a', service, A), t_ent('storage:p', storage, P),
+    t_relation(hosted_by, 'service:a', 'storage:p', R),
+    t_error_at([A, P], [R], '/relationships/0/from').
+
 test_snapshot_rejects_newer_minor_version :-
     t_snapshot_errors('1.2', [], [], Es), memberchk(error('/schema_version', _), Es).
 

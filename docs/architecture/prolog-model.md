@@ -43,7 +43,7 @@ Load with:
 |---|---|
 | `hosted_by` | Containment: disk in host in rack in site (`kb_located_in/2`, transitive); a failed container takes down what it hosts |
 | `runs_on` | Placement: `kb_runs_on_host/2`; a failed host or cluster takes down what runs on it |
-| `member_of` | Cluster membership; the basis of quorum |
+| `member_of` | Cluster membership; the basis of quorum; a disk or host in a storage pool is a recorded fact only: it takes down nothing, because pool redundancy is not modelled |
 | `depends_on` | A needs B: `kb_depends_on/2`, `kb_depends_transitively/2`; a failed B takes down A |
 | `monitored_by` | Monitoring coverage |
 | `connected_to`, `replicates_to` | Loaded, not used by any rule yet. `replicates_to` is **not** a dependency: a replica does not stop working when its primary fails (what happens next is a behaviour for TLA+, not for these rules) |

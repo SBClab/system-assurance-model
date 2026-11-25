@@ -35,11 +35,11 @@ A relationship is directed (`from` to `to`) and references entities of the same 
 | Type | Meaning | From | To |
 |---|---|---|---|
 | `runs_on` | The workload executes on this compute | service | host, cluster |
-| `hosted_by` | Physical or logical containment | host, rack, cpu, memory, disk, network_interface, storage | host, rack, site |
+| `hosted_by` | Physical or logical containment | host, rack, cpu, memory, disk, network_interface, storage | host, rack, site, storage (a dataset in its pool) |
 | `connected_to` | Network connectivity (treated as symmetric by reasoning) | host, network_interface, network | host, network_interface, network |
-| `depends_on` | Needs the target to function | service, cluster | service, cluster, storage, network, host |
+| `depends_on` | Needs the target to function (a pool needs the service that manages it) | service, cluster, storage | service, cluster, storage, network, host |
 | `replicates_to` | Data or state is replicated to the target | service, storage | service, storage |
-| `member_of` | Membership in a group | host, service | cluster |
+| `member_of` | Membership in a group (a disk is a member of its pool: no failure semantics, redundancy is not modelled) | host, service, disk, storage | cluster, storage |
 | `monitored_by` | Health is observed by the target | host, service, cluster, storage, network | service |
 
 The schema checks that `type` is one of these and that `from`/`to` are well-formed ids. The endpoint table is checked by `src/snapshot.pl`; the table lives there as `snapshot_endpoints/3`.
