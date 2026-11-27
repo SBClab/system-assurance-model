@@ -75,7 +75,7 @@ deploy/
 
 These are the open points of the ticket's deployment boxes; none of the files was run.
 
-- NVMe SMART inside the sandbox: whether `char-nvme rw` or `CAP_SYS_ADMIN` is needed on top of the `sam-disk` group and the udev rule (outside the sandbox, as `sam-observe`, `smartctl` works on `k1` once the node is readable). SATA and SCSI disks (`/dev/sd*`) have no rule yet.
+- NVMe SMART inside the sandbox: whether `char-nvme rw` or `CAP_SYS_ADMIN` is needed on top of the `sam-disk` group and the udev rule (outside the sandbox, as `sam-observe`, `smartctl` works on `k1` once the node is readable). SATA and SCSI disks (`/dev/sd*`): the ACL rule of `99-sam-observe.rules` (`setfacl -m g:sam-disk:r`) is untested.
 - `MemoryDenyWriteExecute=yes` with the gplc binaries.
 - The exposure score of both units, then `SAM_SCORE_MAX` of `check-security.sh` and the CI step (not yet in `.forgejo/workflows`).
 - `sam-publish` through `IPAddressAllow=` with `systemd-resolved` and with a plain resolver.

@@ -29,7 +29,7 @@ in
     hostId = lib.mkOption { type = lib.types.str; example = "host:node-03"; };
     repositoryUrl = lib.mkOption { type = lib.types.str; description = "https:// URL of the observations repository"; };
     pin = lib.mkOption { type = lib.types.str; example = "sha256//BASE64"; description = "pinned public key of the server (curl format; several separated by ;)"; };
-    caFile = lib.mkOption { type = lib.types.path; description = "PEM bundle that signs the server certificate"; };
+    caFile = lib.mkOption { type = lib.types.path; description = "PEM bundle that signs the server certificate. Give a path literal (./ca.pem), not a string: only a path literal is copied into the store, and the build sandbox cannot read \"/etc/nixos/ca.pem\"."; };
     serverAddresses = lib.mkOption { type = lib.types.listOf lib.types.str; description = "addresses sam-publish may reach: git server and name server"; };
     withZfs = lib.mkOption { type = lib.types.bool; default = false; description = "also run zpool (read-only)"; };
   };
@@ -41,8 +41,10 @@ in
     users.users.sam-observe = { isSystemUser = true; group = "sam-spool"; extraGroups = [ "sam-disk" ]; description = "sam-observe - hardware telemetry"; };
     users.users.sam-publish = { isSystemUser = true; group = "sam-publish"; description = "sam-publish - pushes the snapshot"; };
 
-    # read access to the NVMe controller for the group sam-disk (deploy/systemd/99-sam-observe.rules)
-    services.udev.extraRules = builtins.readFile ../systemd/99-sam-observe.rules;
+    # read access to the NVMe controller and the SATA/SCSI disks for the group sam-disk
+    # (deploy/systemd/99-sam-observe.rules); setfacl has no /usr/bin on NixOS
+    services.udev.extraRules = builtins.replaceStrings [ "/usr/bin/setfacl" ] [ "${pkgs.acl}/bin/setfacl" ]
+      (builtins.readFile ../systemd/99-sam-observe.rules);
 
     systemd.packages = [ package ];
     systemd.timers.sam-observe.wantedBy = [ "timers.target" ];
