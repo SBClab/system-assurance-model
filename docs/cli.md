@@ -24,6 +24,19 @@ sam-verify SYSTEM_DIR --repo GITDIR --state FILE [--now TIMESTAMP] [--format tex
 sam-verify --version
 ```
 
+Another binary, `build/sam-edit` (`make edit`), lists and searches the entities of a system's model and edits it ([below](#sam-edit)). It is the only binary that writes a model file:
+
+```sh
+sam-edit list sites|racks|hosts DIR [--site ID | --rack ID] [--format text|json]
+sam-edit list DIR HOST [--type TYPE] [--format text|json]
+sam-edit search name DIR REGEXP [--type TYPE] [--format text|json]
+sam-edit search dependents DIR ID [--transitive] [--format text|json]
+sam-edit add TYPE DIR [--parent ID] [--template | --from FILE|-] [--yes]
+sam-edit modify DIR (ID | --name REGEXP) [--template | --from FILE|-] [--yes]
+sam-edit delete DIR (ID | --name REGEXP) [--yes]
+sam-edit --version
+```
+
 `report` and `query` run in a system's own binary `build/sam-<system_id>` only (`make system`, [repositories.md](architecture/repositories.md#the-systems-own-binary)): they need the system's Prolog. Plain `sam` answers them with exit code 2.
 
 | Command | Checks |
@@ -202,6 +215,83 @@ examples/systems/alpha: 3 host(s) in obs.git: 1 accepted, 1 unchanged, 1 rejecte
 ```
 
 With `--format json`, one line: `{"command":"verify","dir":..,"repository":..,"now":..,"max_snapshot_age_s":..,"clock_skew_s":..,"hosts":[{"host_id":..,"status":..,"commit":..,"seq":..,"generated_at":..,"complete":..,"findings":[{"check":..,"message":..}]}]}`.
+
+## sam-edit
+
+```sh
+sam-edit list sites DIR [--format text|json]
+sam-edit list racks DIR [--site ID] [--format text|json]
+sam-edit list hosts DIR [--rack ID | --site ID] [--format text|json]
+sam-edit list DIR HOST [--type TYPE] [--format text|json]
+sam-edit search name DIR REGEXP [--type TYPE] [--format text|json]
+sam-edit search dependents DIR ID [--transitive] [--format text|json]
+sam-edit add TYPE DIR [--parent ID] [--template | --from FILE|-] [--now TIMESTAMP] [--yes]
+sam-edit modify DIR (ID | --name REGEXP) [--template | --from FILE|-] [--now TIMESTAMP] [--yes]
+sam-edit delete DIR (ID | --name REGEXP) [--yes]
+```
+
+Maintains a system's declared model (`model.infrastructure` of its manifest, for example `model/infrastructure.json` of `sam-sbclab`) without editing thousands of lines of JSON by hand. It is a binary of its own because it writes a file and runs the operator's editor, which `sam` never does; like `sam-verify` it links the collectors (the clock, SHA-256). `sam` and every other command stay read-only. The commands say `sites`, as the schema's entity type does.
+
+`DIR` is validated first, as `validate system` does (no engine pin, no TLC result); an invalid system prints its validation report and exits 1, so nothing is edited on top of an error. `sam-edit` never commits: review the change with `git -C DIR diff -- model/` and commit it yourself.
+
+### list and search
+
+These use the generic knowledge base only (no system hooks), so they work for any system.
+
+| Command | Answers |
+|---|---|
+| `list sites` | The entities of type `site` |
+| `list racks [--site ID]` | The racks, or those `hosted_by` the site |
+| `list hosts [--rack ID \| --site ID]` | The hosts by rack, or the hosts in the rack or (through `hosted_by`, transitively) in the site. A host without a rack is listed last under `(no rack)`, never dropped: an unknown failure domain is not "none" |
+| `list DIR HOST [--type TYPE]` | Everything on the host: hosted by it, transitively (disks, storage, datasets in its pools), or running on it (services, also those on a cluster the host belongs to). Grouped by type, sorted by id |
+| `search name DIR REGEXP [--type TYPE]` | Entities whose `name` or `id` matches the POSIX regular expression (not anchored) |
+| `search dependents DIR ID [--transitive]` | The entities with a relationship to ID, grouped by relationship type. `--transitive` adds the closure of `depends_on`, `runs_on` and `hosted_by`: what is lost if ID fails, without a quorum policy (`sam-<system> query affected_by_failure` answers with the policy) |
+
+`list sites|racks|hosts DIR` is read as the keyword form; write `./hosts` for a directory of that name. Text lines are `ID  status  name`; with `--format json` one line `{"command":..,"results":[..]}`, rows `{"id":..,"type":..,"name":..,"status":..}` (hosts: `{"rack":ID|null,"hosts":[..]}`).
+
+### add, modify, delete
+
+`TYPE` is an entity type of the schema (`site`, `rack`, `host`, `service`, `disk`, `storage`, `network`, `network_interface`, `cluster`, `cpu`, `memory`). The operator edits a **template**, a text file of Prolog terms. It is read with `read_term/3` (nothing is executed, no operators beyond the defaults, no variables), converted to the canonical JSON and validated; the JSON is the only stored format. `%` starts a comment, so the template explains each field and lists the relationship types and target types the schema allows for the entity type.
+
+```prolog
+entity(host, nixos31, [
+    status(declared),
+    provenance('model/infrastructure.json, added by the operator'),
+    attr(role, build, declared)
+]).
+hosted_by('rack:sbclab-r1', assumed).
+connected_to('network:sbclab-lan', assumed).
+% dependent(depends_on, 'service:other', declared).
+```
+
+- `entity(Type, IdName, Options)`: the id is `Type:IdName`. Options: `status(S)` and `provenance(Text)` (required; status `declared`, `assumed` or `unknown`: `observed` and `derived` are for collectors), `name(Text)` (default the id name), `quality(high|medium|low)`, `collection_interval_s(N)`, `attr(Name, Value, Status)`, `attr(Name, Value, Status, Provenance)`, `attr_unknown(Name)`. A value is text, a number, `true`, `false`, a list or `json([key=Value, ...])`. Text is in single quotes.
+- `RelationshipType(Target, Status)` for any relationship type the entity type may start (the end points of the schema); this entity is the `from` end.
+- `dependent(RelationshipType, FromId, Status)`: a relationship from another entity to this one. It adds or updates; one is removed by changing the other entity.
+- The id and the type never change: a rename is `add` plus `delete`.
+
+`source` of what is new is `sam-<system_id>`, `timestamp` the current UTC time (`--now` for tests and replays); `sam-edit` sets both. Values that did not change keep their object, so their timestamp and provenance stay.
+
+| Option | Meaning |
+|---|---|
+| `--template` | Print the template (`add`: empty, `modify`: filled with the current values) and exit 0 |
+| `--from FILE` | Apply a template from FILE, or from standard input with `-`. A template that is refused prints its errors (`line N: ...`) and exits 1; nothing is written |
+| `--parent ID` | `add`: pre-fills the containment (`hosted_by`, or `runs_on` for a service) and, for the components of a host, the id prefix `<host>.` |
+| `--name REGEXP` | `modify`, `delete`: select by name instead of id. One match is used, several are listed numbered and the operator picks one (exit 2 without a terminal), none is exit 2 |
+| `--yes` | `delete`: no confirmation. `add` and `modify` do not ask |
+
+Without `--template` and `--from`, `add` and `modify` open the template in `$VISUAL`, `$EDITOR`, else `vi`, but only when standard input is a terminal (otherwise exit 2). A template that cannot be read or does not validate is shown again with the errors as `% error:` lines at the top; `[e]dit again / [c]ancel`. `modify` shows the entity with all its relationships in both directions first. `delete` shows the same, plus the entities that lose their place (`hosted_by` the deleted one; they are not deleted) and the dependents (`search dependents --transitive`), then asks `[c]ancel / [d]elete` (default cancel); without a terminal it needs `--yes` (otherwise exit 3). Every relationship to or from the deleted entity goes with it.
+
+Every write produces a model that passes `validate model` and `validate system`; otherwise nothing is written (exit 1). The only file written is the manifest's `model.infrastructure`, resolved inside DIR by the checks of `validate system`. The write: the new model goes to `<model>.sam-edit` next to it (an existing file is refused: another `sam-edit` is running, or one stopped), the SHA-256 of the model is checked against the one read first (someone edited it meanwhile: refused, nothing changed), then it is renamed over the model.
+
+The layout is the one of the existing model files (`sam-sbclab`): two-space indentation, one key or array item per line, key order `id, type, name, status, source, timestamp, provenance, attributes`. Existing entities and relationships keep their order, new ones go to the end of their section, so `git diff` shows only the change. A model file in another layout (the compact fixtures of `examples/`) is rewritten in this one on its first edit.
+
+Exit codes: 0 done (also: no answers), 1 the system or the result is invalid, the template is refused (nothing written), 2 usage, an unknown id, a regular expression that is not valid, an unreadable file or a write that is refused, 3 cancelled (`delete` not confirmed, an editor session cancelled).
+
+```text
+$ sam-edit add host ../sam-sbclab --from nixos31.pl
+added host:nixos31, 2 relationship(s)
+review: git -C ../sam-sbclab diff -- model/infrastructure.json
+```
 
 ## query
 

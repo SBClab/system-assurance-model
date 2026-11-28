@@ -7,7 +7,7 @@
 % and passes if it succeeds. Sources under src/ and prolog/ are loaded first.
 
 source_dirs([src, 'prolog/generic', 'prolog/libraries', 'collectors/common', 'collectors/linux',
-             'collectors/freebsd', 'collectors/darwin']).
+             'collectors/freebsd', 'collectors/darwin', editor]).
 
 pl_files(Dir, Prefix, Path) :-
     directory_files(Dir, Fs),

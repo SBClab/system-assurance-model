@@ -16,6 +16,8 @@
 #   make verify-observations SYSTEM=<dir> OBSERVATIONS=<git dir> STATE=<file> [FORMAT=json] [NOW=<timestamp>]
 #                   verify the heads of the observation branches against the system's allowed_signers
 #   make verify-test  build sam-verify and test the binary
+#   make edit       build build/sam-edit: list, search, add, modify and delete entities of a system's model
+#   make edit-test  build sam-edit and test the binary on copies of the example systems
 #   make embed      regenerate src/sam_schema_data.pl after a schema change
 #   make build-data write build/sam_build_data.pl: the engine commit and whether the tree
 #                   is modified (done by sam, collect and check)
@@ -26,7 +28,7 @@
 #   make tla-system SYSTEM=<dir>
 #                   model-check the system's TLA+ composition: build/tlc/<system_id>.json
 #   make tla-system-test  the TLC flow on the fixtures (alpha passes, tla-violation fails)
-#   make docker-check | docker-sam | docker-sam-test | docker-system-test | docker-collect | docker-collect-test | docker-verify | docker-verify-test | docker-embed
+#   make docker-check | docker-sam | docker-sam-test | docker-system-test | docker-collect | docker-collect-test | docker-verify | docker-verify-test | docker-edit | docker-edit-test | docker-embed
 #                   the same inside the prolog-utilities image; the binaries get the
 #                   suffix -docker (build/sam-docker, build/check-docker, ...) so they
 #                   coexist with the native ones
@@ -56,8 +58,9 @@ SAM = build/sam$(SUFFIX)
 COLLECT = build/sam-collect$(SUFFIX)
 PUBLISH = build/sam-publish$(SUFFIX)
 VERIFY = build/sam-verify$(SUFFIX)
+EDIT = build/sam-edit$(SUFFIX)
 
-.PHONY: all sam sam-test system system-test collect collect-test verify verify-observations verify-test check embed build-data validate-system tla-check tla-system tla-system-test clean docker-check docker-sam docker-sam-test docker-system-test docker-collect docker-collect-test docker-verify docker-verify-test docker-embed
+.PHONY: all sam sam-test edit edit-test system system-test collect collect-test verify verify-observations verify-test check embed build-data validate-system tla-check tla-system tla-system-test clean docker-check docker-sam docker-sam-test docker-system-test docker-collect docker-collect-test docker-verify docker-verify-test docker-edit docker-edit-test docker-embed
 
 all: sam
 
@@ -133,6 +136,12 @@ system: sam
 	$(GPLC) -o build/sam-$$id$(SUFFIX) scripts/sam_main.pl $(ENGINE) $$pl $(BUILD_DATA) build/sam_system_$$id.pl $(LIBS) && \
 	echo "built build/sam-$$id$(SUFFIX)"
 
+# The model editor (editor/edit_cli.pl, docs/cli.md#sam-edit): a binary of its own
+# because it writes the model file and runs the operator's editor, which `sam` never does. It links
+# the collectors for the clock (date) and SHA-256.
+edit: build-data
+	$(GPLC) -o $(EDIT) scripts/edit_main.pl $(ENGINE) editor/*.pl $(BUILD_DATA) collectors/*/*.pl $(NATIVE_C) $(LIBS)
+
 # Black-box test of the compiled binary: exit codes and output on the fixtures.
 # (The unit tests of src/sam.pl are in tests/test_cli.pl, run by `make check`.)
 sam-test: sam
@@ -165,6 +174,42 @@ sam-test: sam
 	  '{"valid":false,'*) echo "ok   json output of an invalid snapshot";; \
 	  *) echo "FAIL json output: $$out"; fail=1;; \
 	esac; \
+	exit $$fail
+
+# Black-box test of sam-edit: list and search on a system, add, modify and delete on a copy
+# of beta (its model is in the canonical layout, so add then delete restores the bytes),
+# exit codes 0/1/2/3. The editor loop needs a terminal and is not run here; tests/test_edit.pl
+# covers the rest (make check).
+edit-test: sam edit
+	@fail=0; \
+	expect() { want=$$1; shift; rc=0; "$$@" >/dev/null 2>&1 </dev/null || rc=$$?; \
+	  if [ $$rc -eq $$want ]; then echo "ok   [$$want] $$*"; else echo "FAIL [exit $$rc, want $$want] $$*"; fail=1; fi; }; \
+	G=examples/systems/gamma; \
+	expect 0 $(EDIT) --version; expect 0 $(EDIT) --help; expect 2 $(EDIT); expect 2 $(EDIT) --bogus; \
+	expect 0 $(EDIT) list sites $$G; expect 0 $(EDIT) list racks $$G --site site:lab; \
+	expect 0 $(EDIT) list hosts $$G --format json; expect 0 $(EDIT) list $$G host:node-01 --type disk; \
+	expect 0 $(EDIT) search name $$G etcd; expect 0 $(EDIT) search name $$G no-such-thing; \
+	expect 0 $(EDIT) search dependents $$G host:node-01 --transitive; \
+	expect 2 $(EDIT) list sites examples/does-not-exist; expect 2 $(EDIT) search dependents $$G host:nope; \
+	expect 2 $(EDIT) search name $$G '['; expect 2 $(EDIT) list $$G service:etcd-1; \
+	expect 1 $(EDIT) list sites examples/invalid/systems/path-escape; \
+	rm -rf build/edit-test; mkdir -p build/edit-test; cp -R examples/systems/beta build/edit-test/beta; B=build/edit-test/beta; \
+	cp $$B/model/infrastructure.json build/edit-test/original.json; \
+	printf "entity(host, nixos31, [status(declared), provenance('test'), attr(role, build, declared)]).\nhosted_by('site:beta-lab', assumed).\n" > build/edit-test/host.pl; \
+	printf "entity(host, 'Bad', [status(declared), provenance('test')]).\n" > build/edit-test/bad.pl; \
+	expect 0 $(EDIT) add host $$B --template; \
+	expect 1 $(EDIT) add host $$B --from build/edit-test/bad.pl; \
+	expect 2 $(EDIT) add host $$B; \
+	expect 2 $(EDIT) add host $$B --from build/edit-test/does-not-exist.pl; \
+	expect 0 $(EDIT) add host $$B --from build/edit-test/host.pl --now 2030-01-01T00:00:00Z; \
+	expect 0 $(SAM) validate system $$B; \
+	expect 1 $(EDIT) add host $$B --from build/edit-test/host.pl; \
+	expect 0 $(EDIT) modify $$B host:nixos31 --template; \
+	expect 3 $(EDIT) delete $$B host:nixos31; \
+	expect 0 $(EDIT) delete $$B --name '^nixos' --yes; \
+	if cmp -s $$B/model/infrastructure.json build/edit-test/original.json; then echo "ok   add then delete restores the model byte for byte"; \
+	else echo "FAIL add then delete changed the model"; fail=1; fi; \
+	if [ -e $$B/model/infrastructure.json.sam-edit ]; then echo "FAIL a temporary file is left"; fail=1; else echo "ok   no temporary file is left"; fi; \
 	exit $$fail
 
 # Black-box test of per-system binaries: gamma and delta share the model and the
@@ -416,6 +461,12 @@ docker-verify: build-data
 
 docker-verify-test: build-data
 	$(DOCKER) verify-test SUFFIX=-docker
+
+docker-edit: build-data
+	$(DOCKER) edit SUFFIX=-docker
+
+docker-edit-test: build-data
+	$(DOCKER) edit-test SUFFIX=-docker
 
 docker-embed:
 	$(DOCKER) embed SUFFIX=-docker

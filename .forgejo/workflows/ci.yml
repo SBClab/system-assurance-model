@@ -34,6 +34,10 @@ jobs:
         run: make verify-test
         env:
           PLLIB: /home/user/lib/gprolog
+      - name: build sam-edit and test the binary
+        run: make edit-test
+        env:
+          PLLIB: /home/user/lib/gprolog
 
   # TLC model checks: the engine's models (make tla-check) and the system flow on the
   # fixtures (make tla-system-test, needs sam). Image: prolog-utilities plus Java and

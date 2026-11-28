@@ -15,7 +15,7 @@
 % scripts/sam_main.pl is the compiled entry point.
 
 % MAJOR.MINOR is what a system manifest's engine.version refers to (src/system.pl).
-sam_version('0.1.0').
+sam_version('0.1.1').
 
 % sam_run(+Args, -ExitCode): run a command, print its output.
 sam_run(Args, Code) :-

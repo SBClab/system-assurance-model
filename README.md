@@ -69,6 +69,7 @@ See [docs/architecture/repositories.md](docs/architecture/repositories.md) for o
 - **TLA+ specifications:** Behavioural models for distributed systems, failure handling, maintenance and operational protocols.
 - **Adapters:** Integrations with Infrastructure as Code, Kubernetes, databases, monitoring systems and hardware tools.
 - **Validation pipeline:** Automated checks that produce reproducible reports and preserve model-checker counterexamples.
+- **Model editor:** `sam-edit` lists and searches the entities of a system's model and adds, modifies and deletes them through templates, writing only the model file and leaving the commit to the operator ([docs/cli.md](docs/cli.md#sam-edit)).
 
 ## Formal Assurance
 
