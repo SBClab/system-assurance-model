@@ -1,0 +1,10 @@
+{
+  "schema_version": "1",
+  "defaults": { "notify": ["ops-keybase", "pager"] },
+  "channels": { "ops-keybase": { "type": "keybase_webhook", "url_env": "SAM_KEYBASE_WEBHOOK_URL" } },
+  "monitors": [
+    { "id": "hot", "metric": "temperature", "op": ">", "threshold": 50, "notify": ["nowhere"] },
+    { "id": "builtin", "metric": "temperature", "op": ">", "threshold": 60 },
+    { "id": "fetch", "metric": "temperature", "op": ">", "threshold": 70 }
+  ]
+}

@@ -24,6 +24,13 @@ sam-verify SYSTEM_DIR --repo GITDIR --state FILE [--now TIMESTAMP] [--format tex
 sam-verify --version
 ```
 
+Another binary, `build/sam-alert` (`make alert`), alerts on the accepted observations ([below](#sam-alert), [alerting.md](alerting.md)):
+
+```sh
+sam-alert SYSTEM_DIR --repo GITDIR --verify-state FILE --alert-state FILE [--now TIMESTAMP] [--dry-run] [--fetch-failed] [--format text|json]
+sam-alert --version
+```
+
 Another binary, `build/sam-edit` (`make edit`), lists and searches the entities of a system's model and edits it ([below](#sam-edit)). It is the only binary that writes a model file:
 
 ```sh
@@ -215,6 +222,14 @@ examples/systems/alpha: 3 host(s) in obs.git: 1 accepted, 1 unchanged, 1 rejecte
 ```
 
 With `--format json`, one line: `{"command":"verify","dir":..,"repository":..,"now":..,"max_snapshot_age_s":..,"clock_skew_s":..,"hosts":[{"host_id":..,"status":..,"commit":..,"seq":..,"generated_at":..,"complete":..,"findings":[{"check":..,"message":..}]}]}`.
+
+## sam-alert
+
+```sh
+sam-alert SYSTEM_DIR --repo GITDIR --verify-state FILE --alert-state FILE [--now TIMESTAMP] [--dry-run] [--fetch-failed] [--format text|json]
+```
+
+Alerting on observations (issue #33). It validates the system, verifies the heads of the host branches as [sam-verify](#sam-verify) does (its own state file `--verify-state`), evaluates the monitors of `alerting.monitors` over the accepted snapshots, decides what to tell against the alert state `--alert-state`, and sends one message per channel with `curl` (email over SMTP, Keybase through a webhook bot). It never fetches. The monitor file, the rules, the state and the senders are in [alerting.md](alerting.md). Exit codes: 0 the run was made (alerts firing and a failed send are output, not failure), 1 an invalid system or monitor file, 2 usage or an error that stops the run. `--dry-run` sends nothing and writes nothing; `--format json` prints `{"command":"alert","dir":..,"now":..,"dry_run":..,"hosts":[..],"firing":[..],"notices":[..],"sends":[..],"findings":[..]}`.
 
 ## sam-edit
 

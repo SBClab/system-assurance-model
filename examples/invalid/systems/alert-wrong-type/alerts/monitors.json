@@ -1,0 +1,11 @@
+{
+  "schema_version": "1",
+  "defaults": { "notify": ["ops-keybase"] },
+  "channels": { "ops-keybase": { "type": "keybase_webhook", "url_env": "SAM_KEYBASE_WEBHOOK_URL" } },
+  "monitors": [
+    { "id": "smart-number", "metric": "smart_passed", "op": ">", "threshold": 0 },
+    { "id": "temperature-boolean", "metric": "temperature", "op": "==", "threshold": true },
+    { "id": "memory-on-disk", "metric": "memory_available_bytes", "select": { "type": "disk" }, "op": "<", "threshold": 1 },
+    { "id": "rate-of-a-gauge", "metric": "temperature", "mode": "rate", "op": ">", "threshold": 1 }
+  ]
+}

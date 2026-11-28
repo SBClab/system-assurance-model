@@ -1,0 +1,27 @@
+# Image of the alerter (issue #33, docs/alerting.md): the sam-alert binary, git, ssh-keygen,
+# curl, CA certificates and the CronJob's wrapper script. Not tested yet: no Docker daemon was
+# available when this was written.
+#
+#   docker build -f deploy/kubernetes/Dockerfile.sam-alert -t code.sbclab.net/sbc/sam-alert:$(git rev-parse HEAD) .
+#
+# Build from a clean checkout of the engine, so that the binary carries its commit
+# (sam-alert --version, sam validate system). Tag the image with that commit.
+
+FROM ghcr.io/codiepp/prolog-utilities:latest AS build
+USER root
+COPY . /src
+WORKDIR /src
+RUN make alert PLLIB=/home/user/lib/gprolog && build/sam-alert --version
+
+# git reads the observations and the system repository, ssh-keygen verifies the signatures
+# of the commits, curl sends. The programs are at the paths of the platform table
+# (collector_linux_binary/2): /usr/bin/git, /usr/bin/ssh-keygen, /usr/bin/curl.
+FROM debian:stable-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates git openssh-client curl \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /src/build/sam-alert /usr/local/bin/sam-alert
+COPY deploy/kubernetes/sam-alert/sam-alert-run.sh /usr/local/bin/sam-alert-run
+RUN chmod 0755 /usr/local/bin/sam-alert /usr/local/bin/sam-alert-run
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/sam-alert-run"]

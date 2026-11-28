@@ -65,3 +65,11 @@ telemetry_digits(A) :-
     atom(A), atom_codes(A, [C|Cs]), ( C = 0'- -> Ds = Cs ; Ds = [C|Cs] ),
     Ds = [_|_], \+ ( member(D, Ds), \+ ( D >= 0'0, D =< 0'9 ) ),
     catch(( number_codes(_, [C|Cs]), fail ), error(_, _), true).
+
+% telemetry_rate(+V0, +T0, +V1, +T1, -Rate): the rate of a counter per second between two
+% samples (T in seconds). Fails when it is no value: the counter went down (a reset after a
+% reboot or a device reset, never a negative rate), no time has passed, or a value is not a
+% number. Shared by the alerting (src/alert_rules.pl) and the planned export (plan_ui_001).
+telemetry_rate(V0, T0, V1, T1, Rate) :-
+    number(V0), number(V1), T1 > T0, V1 >= V0,
+    Rate is float(V1 - V0) / (T1 - T0).

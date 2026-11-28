@@ -1,0 +1,15 @@
+{
+  "schema_version": "1",
+  "ui_base_url": "https://sam.example.org/alpha/",
+  "defaults": { "for_runs": 1, "renotify_s": 60, "notify": ["mail"] },
+  "channels": {
+    "mail": { "type": "email", "from": "sam@example.org", "to": ["ops@example.org"],
+              "smtp": { "url": "smtp://mail.example.org:587", "starttls": true } },
+    "hook": { "type": "keybase_webhook", "url_env": "SAM_TEST_HOOK_URL_NOT_SET" }
+  },
+  "monitors": [
+    { "id": "pending-sectors", "metric": "pending_sectors", "op": ">", "threshold": 0, "severity": "critical" },
+    { "id": "disk-temperature", "metric": "temperature", "select": { "type": "disk" }, "op": ">", "threshold": 40, "clear": 38 },
+    { "id": "eth0-errors", "metric": "net_rx_errors", "mode": "rate", "op": ">", "threshold": 0, "select": { "name": "eth0" } }
+  ]
+}

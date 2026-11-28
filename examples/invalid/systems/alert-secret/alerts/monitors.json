@@ -1,0 +1,12 @@
+{
+  "schema_version": "1",
+  "defaults": { "notify": ["ops-email", "hook"] },
+  "channels": {
+    "ops-email": {
+      "type": "email", "from": "sam@example.org", "to": ["ops@example.org"],
+      "smtp": { "url": "smtp://user:secret@mail.example.org:587", "starttls": true, "password": "secret" }
+    },
+    "hook": { "type": "keybase_webhook", "url": "https://bots.keybase.io/webhookbot/SECRET" }
+  },
+  "monitors": [ { "id": "hot", "metric": "temperature", "op": ">", "threshold": 50 } ]
+}

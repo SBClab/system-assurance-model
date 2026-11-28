@@ -61,6 +61,14 @@
         "thresholds": { "$ref": "#/$defs/path" }
       }
     },
+    "alerting": {
+      "type": "object",
+      "required": ["monitors"],
+      "additionalProperties": false,
+      "properties": {
+        "monitors": { "$ref": "#/$defs/path" }
+      }
+    },
     "observations": {
       "type": "object",
       "additionalProperties": false,

@@ -1,0 +1,30 @@
+{
+  "schema_version": "1",
+  "ui_base_url": "https://sam.example.org/alpha/",
+  "defaults": { "for_runs": 2, "renotify_s": 21600, "notify": ["ops-email", "ops-keybase"] },
+  "channels": {
+    "ops-email": {
+      "type": "email",
+      "from": "sam@example.org",
+      "to": ["ops@example.org"],
+      "smtp": { "url": "smtp://mail.example.org:587", "starttls": true,
+                "user_env": "SAM_SMTP_USER", "password_env": "SAM_SMTP_PASSWORD" }
+    },
+    "ops-keybase": { "type": "keybase_webhook", "url_env": "SAM_KEYBASE_WEBHOOK_URL" }
+  },
+  "monitors": [
+    { "id": "disk-temperature", "metric": "temperature", "select": { "type": "disk" },
+      "op": ">", "threshold": 50, "clear": 47, "severity": "warning" },
+    { "id": "smart-failed", "metric": "smart_passed", "op": "==", "threshold": false,
+      "for_runs": 1, "severity": "critical" },
+    { "id": "pending-sectors", "metric": "pending_sectors", "op": ">", "threshold": 0, "severity": "critical" },
+    { "id": "nvme-spare", "metric": "nvme_available_spare", "op": "<", "threshold": 20, "clear": 25, "severity": "warning" },
+    { "id": "node-load", "metric": "load_average_15m", "select": { "entity": "host:node-01" },
+      "op": ">", "threshold": 8, "severity": "warning" },
+    { "id": "memory-low", "metric": "memory_available_bytes", "op": "<", "threshold": 1073741824 },
+    { "id": "net-rx-errors", "metric": "net_rx_errors", "mode": "rate", "op": ">", "threshold": 1,
+      "select": { "host": "host:node-01" }, "severity": "warning" },
+    { "id": "component-health", "health": ["degraded", "critical"], "select": { "type": "disk" },
+      "severity_from": "health" }
+  ]
+}

@@ -11,6 +11,7 @@
     "profiles": "validation/profiles.json",
     "thresholds": "validation/thresholds.json"
   },
+  "alerting": { "monitors": "alerts/monitors.json" },
   "observations": {
     "repository": "https://code.example.org/sam/sam-alpha-observations.git",
     "allowed_signers": "observers/allowed_signers"

@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.0",
+  "snapshot_id": "beta-example",
+  "system_id": "beta",
+  "generated_at": "2026-11-19T10:00:00Z",
+  "entities": [
+    {
+      "id": "site:beta-lab",
+      "type": "site",
+      "name": "Beta lab",
+      "status": "declared",
+      "source": "example",
+      "timestamp": "2026-11-19T10:00:00Z",
+      "provenance": "model/infrastructure.json"
+    }
+  ],
+  "relationships": []
+}

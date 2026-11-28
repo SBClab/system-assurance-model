@@ -16,6 +16,8 @@
 #   make verify-observations SYSTEM=<dir> OBSERVATIONS=<git dir> STATE=<file> [FORMAT=json] [NOW=<timestamp>]
 #                   verify the heads of the observation branches against the system's allowed_signers
 #   make verify-test  build sam-verify and test the binary
+#   make alert      build build/sam-alert: alerts on the accepted observations (#33)
+#   make alert-test build sam-alert and test the binary with a crafted observations repository and a fake sender
 #   make edit       build build/sam-edit: list, search, add, modify and delete entities of a system's model
 #   make edit-test  build sam-edit and test the binary on copies of the example systems
 #   make embed      regenerate src/sam_schema_data.pl after a schema change
@@ -28,7 +30,7 @@
 #   make tla-system SYSTEM=<dir>
 #                   model-check the system's TLA+ composition: build/tlc/<system_id>.json
 #   make tla-system-test  the TLC flow on the fixtures (alpha passes, tla-violation fails)
-#   make docker-check | docker-sam | docker-sam-test | docker-system-test | docker-collect | docker-collect-test | docker-verify | docker-verify-test | docker-edit | docker-edit-test | docker-embed
+#   make docker-check | docker-sam | docker-sam-test | docker-system-test | docker-collect | docker-collect-test | docker-verify | docker-verify-test | docker-alert | docker-alert-test | docker-edit | docker-edit-test | docker-embed
 #                   the same inside the prolog-utilities image; the binaries get the
 #                   suffix -docker (build/sam-docker, build/check-docker, ...) so they
 #                   coexist with the native ones
@@ -59,8 +61,9 @@ COLLECT = build/sam-collect$(SUFFIX)
 PUBLISH = build/sam-publish$(SUFFIX)
 VERIFY = build/sam-verify$(SUFFIX)
 EDIT = build/sam-edit$(SUFFIX)
+ALERT = build/sam-alert$(SUFFIX)
 
-.PHONY: all sam sam-test edit edit-test system system-test collect collect-test verify verify-observations verify-test check embed build-data validate-system tla-check tla-system tla-system-test clean docker-check docker-sam docker-sam-test docker-system-test docker-collect docker-collect-test docker-verify docker-verify-test docker-edit docker-edit-test docker-embed
+.PHONY: all sam sam-test edit edit-test alert alert-test system system-test collect collect-test verify verify-observations verify-test check embed build-data validate-system tla-check tla-system tla-system-test clean docker-check docker-sam docker-sam-test docker-system-test docker-collect docker-collect-test docker-verify docker-verify-test docker-alert docker-alert-test docker-edit docker-edit-test docker-embed
 
 all: sam
 
@@ -297,6 +300,18 @@ verify-test: verify
 	if [ ! -e build/verify-test/state.json ]; then echo "ok   no state written without an acceptance"; else echo "FAIL state written"; fail=1; fi; \
 	exit $$fail
 
+# Alerting on the accepted observations (issue #33, collectors/common/alert_run.pl, docs/alerting.md):
+# sam-alert verifies the heads as sam-verify does, evaluates the monitors of the system and sends
+# the changes with curl. It reads the same local copy of the observations repository.
+alert: build-data
+	$(GPLC) -o $(ALERT) scripts/alert_main.pl $(ENGINE) $(BUILD_DATA) collectors/*/*.pl $(NATIVE_C) $(LIBS)
+
+# Black-box test of sam-alert: usage and error exit codes, then a signed crafted repository, a
+# fake sender that records its input (tests/alert-test.sh). The flows are tested in
+# tests/test_alert_rules.pl and tests/test_alert_run.pl (make check).
+alert-test: sam alert collect
+	@SAM=$(SAM) ALERT=$(ALERT) COLLECT=$(COLLECT) sh tests/alert-test.sh
+
 collect-test: sam collect
 	@fail=0; \
 	expect() { want=$$1; shift; rc=0; "$$@" >/dev/null 2>&1 || rc=$$?; \
@@ -461,6 +476,12 @@ docker-verify: build-data
 
 docker-verify-test: build-data
 	$(DOCKER) verify-test SUFFIX=-docker
+
+docker-alert: build-data
+	$(DOCKER) alert SUFFIX=-docker
+
+docker-alert-test: build-data
+	$(DOCKER) alert-test SUFFIX=-docker
 
 docker-edit: build-data
 	$(DOCKER) edit SUFFIX=-docker

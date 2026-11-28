@@ -1,0 +1,9 @@
+{
+  "schema_version": "1",
+  "defaults": { "notify": ["ops-keybase"] },
+  "channels": { "ops-keybase": { "type": "keybase_webhook", "url_env": "SAM_KEYBASE_WEBHOOK_URL" } },
+  "monitors": [
+    { "id": "high", "metric": "temperature", "op": ">", "threshold": 50, "clear": 55 },
+    { "id": "low", "metric": "nvme_available_spare", "op": "<", "threshold": 20, "clear": 15 }
+  ]
+}

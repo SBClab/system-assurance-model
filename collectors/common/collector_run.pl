@@ -40,6 +40,7 @@ collector_limit(string_bytes, 4096).      % of one line, i.e. of one string in t
 collector_limit(timeout_s, 30).
 collector_limit(smartctl_timeout_s, 60).
 collector_limit(git_timeout_s, 120).      % sam-publish: a push over a slow link
+collector_limit(curl_timeout_s, 45).     % sam-alert: one message (curl itself gives up after 30)
 collector_limit(grace_s, 5).              % SIGTERM to SIGKILL
 
 % The whole environment of every program: the parsers expect the C locale; PATH only
@@ -163,6 +164,7 @@ collector_read_result(codes(Cs), 0, Lines) :- collector_codes_lines(Cs, Lines).
 
 collector_timeout(smartctl, T) :- !, collector_limit(smartctl_timeout_s, T).
 collector_timeout(git, T) :- !, collector_limit(git_timeout_s, T).
+collector_timeout(curl, T) :- !, collector_limit(curl_timeout_s, T).
 collector_timeout(_, T) :- collector_limit(timeout_s, T).
 
 % collector_binary_path(+Platform, +Bin, -Path): the path embedded in the binary

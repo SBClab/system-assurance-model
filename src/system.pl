@@ -68,8 +68,9 @@ system_semantic_errors(Manifest, Dir, Build, Opts, Errors, Model) :-
     system_model_errors(Manifest, Dir, E4, Model),
     system_profile_errors(Manifest, Dir, E5),
     system_prolog_errors(Manifest, Dir, E6),
+    system_alerting_errors(Manifest, Dir, E7),
     append(E1, E2, A), append(A, E3, B), append(B, E4, C), append(C, E5, D),
-    append(D, E6, Errors).
+    append(D, E6, F), append(F, E7, Errors).
 
 % --- engine version and pin --------------------------------------------------
 
@@ -122,7 +123,7 @@ system_pin_errors(build(Commit, false), opts(_, Pin, _), Errors) :-
 system_path(Manifest, Ptr, Rel) :-
     member(Section-Key, [model-infrastructure, prolog-entrypoint, tla-specification,
                          tla-configuration, validation-profiles, validation-thresholds,
-                         observations-allowed_signers]),
+                         alerting-monitors, observations-allowed_signers]),
     json_get(Manifest, Section, Obj),
     json_get(Obj, Key, Rel),
     format_to_atom(Ptr, '/~w/~w', [Section, Key]).
@@ -237,6 +238,25 @@ system_selected_profile_errors(V, Dir, Profile, Errors) :-
             Errors = [error('system.json', '/validation/profile', M)]
         )
     ;   Errors = []                      % the file error is reported elsewhere
+    ).
+
+% --- alert monitors ------------------------------------------------------------------
+
+% alerting.monitors must be valid against schemas/monitors.schema.json, then pass the
+% semantic checks of src/alert_config.pl (metrics, types, thresholds, channels).
+system_alerting_errors(Manifest, Dir, Errors) :-
+    (   json_get(Manifest, alerting, A), json_get(A, monitors, Rel),
+        system_path_inside(Rel), system_join(Dir, Rel, Path), system_is_file(Path)
+    ->  sam_load(Path, Loaded),
+        (   Loaded == io -> Errors = [error(Rel, '', 'cannot read the file')]
+        ;   Loaded == syntax -> Errors = [error(Rel, '', 'file is not valid JSON')]
+        ;   Loaded = ok(J),
+            sam_monitors_schema_text(Text), from_json(Text, Schema),
+            schema_validate(Schema, J, SchemaErrors),
+            (   SchemaErrors == [] -> alert_config_errors(J, Es) ; Es = SchemaErrors ),
+            findall(error(Rel, P, M), member(error(P, M), Es), Errors)
+        )
+    ;   Errors = []                      % a bad path is reported by system_path_errors/4
     ).
 
 % system_checks(+Manifest, +Dir, -Checks): the checks of the selected profile, all

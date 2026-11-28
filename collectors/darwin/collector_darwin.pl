@@ -20,6 +20,7 @@ collector_darwin_binary(smartctl, '/opt/homebrew/sbin/smartctl').
 collector_darwin_binary(smartctl, '/usr/local/sbin/smartctl').
 collector_darwin_binary(git, '/usr/bin/git').
 collector_darwin_binary('ssh-keygen', '/usr/bin/ssh-keygen').
+collector_darwin_binary(curl, '/usr/bin/curl').
 
 collector_darwin_key_source(os_name, sw_vers).
 collector_darwin_key_source(os_version, sw_vers).

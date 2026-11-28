@@ -1,0 +1,7 @@
+{
+  "schema_version": "1",
+  "system_id": "beta",
+  "engine": { "name": "system-assurance-model", "version": "0.1" },
+  "model": { "infrastructure": "model/infrastructure.json" },
+  "alerting": { "monitors": "alerts/monitors.json" }
+}

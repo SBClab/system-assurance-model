@@ -1,0 +1,27 @@
+# What an installation's overlay looks like (copy it to the system's own repository or the
+# cluster's, not here): names, namespace, image tag, repository URLs and the real addresses.
+# The Secret is made by hand or by the cluster's secret tooling, never committed:
+#
+#   kubectl -n sam create secret generic sam-alert \
+#     --from-literal=READ_TOKEN=... --from-literal=SAM_SMTP_USER=... \
+#     --from-literal=SAM_SMTP_PASSWORD=... --from-literal=SAM_KEYBASE_WEBHOOK_URL=https://...
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: sam
+resources:
+  - ../base
+images:
+  - name: code.sbclab.net/sbc/sam-alert
+    newTag: "0000000000000000000000000000000000000000"      # the engine commit
+configMapGenerator:
+  - name: sam-alert
+    literals:
+      - OBSERVATIONS_URL=https://code.sbclab.net/SBC/sam-sbclab-observations.git
+      - SYSTEM_URL=https://code.sbclab.net/SBC/sam-sbclab.git
+      - SYSTEM_REV=main              # a tag or a commit is better: a monitor change is then a reviewed change
+patches:
+  - target: { kind: NetworkPolicy, name: sam-alert }
+    patch: |-
+      - op: replace
+        path: /spec/egress/1/to/0/ipBlock/cidr
+        value: 203.0.113.10/32

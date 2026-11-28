@@ -1,0 +1,14 @@
+# What survives between runs: observations.git (objects are never pruned: the last accepted
+# commit must stay), system (the checkout), verify.state and alert.state (what the engine
+# accepted and what was told). Losing alert.state tells everything again; losing verify.state
+# makes a replayed branch look like news (docs/security/remote-observer.md). Back it up, or
+# at least keep it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sam-alert
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi

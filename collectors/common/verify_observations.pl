@@ -63,6 +63,23 @@ vobs_run(Opts, Code, Out, Err) :-
     ).
 
 vobs_run_system(Opts, Dir, Format, Code, Out, Err) :-
+    vobs_verify_system(Opts, Dir, Cfg, Results, State, NewState),
+    Cfg = cfg(_, _, _, MaxAge, Skew, Now, _),
+    memberchk(repo=Repo0, Opts), memberchk(state=StateFile, Opts),
+    vobs_opt(Opts, update, true, Update),
+    (   Update == true, NewState \== State
+    ->  vobs_write_state(StateFile, NewState)
+    ;   true
+    ),
+    (   forall(member(r(_, S, _, _, Fs, _), Results), ( memberchk(S, [accepted, unchanged]), Fs == [] ))
+    ->  Code = 0 ; Code = 1 ),
+    vobs_output(Format, Dir, Repo0, Now, MaxAge, Skew, Results, Out),
+    Err = ''.
+
+% vobs_verify_system(+Opts, +Dir, -Cfg, -Results, -State, -NewState): the verification of a
+% valid system (used by sam-alert as well): nothing is written but the private TMPDIR next
+% to the state file. State is what the file held, NewState with the accepted hosts.
+vobs_verify_system(Opts, Dir, Cfg, Results, State, NewState) :-
     sam_manifest(Dir, Manifest),
     (   json_get(Manifest, observations, O), json_get(O, allowed_signers, Rel)
     ->  system_join(Dir, Rel, Allowed0)
@@ -82,16 +99,7 @@ vobs_run_system(Opts, Dir, Format, Code, Out, Err) :-
     Cfg = cfg(Platform, GitDir, Allowed, MaxAge, Skew, Now, State),
     vobs_verify(Cfg, Results),
     (   Results == [] -> throw(vobs('allowed_signers lists no host (principals host:<label>) and the repository has no branch obs/<label>: nothing to verify')) ; true ),
-    vobs_new_state(State, Results, NewState),
-    vobs_opt(Opts, update, true, Update),
-    (   Update == true, NewState \== State
-    ->  vobs_write_state(StateFile, NewState)
-    ;   true
-    ),
-    (   forall(member(r(_, S, _, _, Fs, _), Results), ( memberchk(S, [accepted, unchanged]), Fs == [] ))
-    ->  Code = 0 ; Code = 1 ),
-    vobs_output(Format, Dir, Repo0, Now, MaxAge, Skew, Results, Out),
-    Err = ''.
+    vobs_new_state(State, Results, NewState).
 
 % --- files ---------------------------------------------------------------------------------------
 
@@ -399,6 +407,18 @@ vobs_snapshot(Cfg, Label, Oid, Max, Known, Record, Findings) :-
         ),
         delete_file(File)
     ).
+
+% vobs_accepted_snapshot(+Cfg, +HostId, +Commit, -Snapshot): snapshot.json of a commit that was
+% accepted, in this run or an earlier one (sam-alert): a commit id is its content, so the
+% verdict is not repeated. Fails when the commit cannot be read.
+vobs_accepted_snapshot(Cfg, H, Oid, Snapshot) :-
+    obsv_host_label(H, Label),
+    vobs_tree(Cfg, Label, Oid, [], blobs(_, SO)),
+    obsv_limit(snapshot_bytes, MaxS),
+    vobs_blob_file(Cfg, SO, 'snapshot.json', MaxS, File, 0),
+    sam_load(File, Loaded),
+    delete_file(File),
+    Loaded = ok(Snapshot), Snapshot = json(_).
 
 % --- output -----------------------------------------------------------------------------------------------
 

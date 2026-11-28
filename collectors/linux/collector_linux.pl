@@ -42,6 +42,7 @@ collector_linux_binary('nixos-container', '/run/current-system/sw/bin/nixos-cont
 collector_linux_binary(smartctl, '/usr/sbin/smartctl').
 collector_linux_binary(git, '/usr/bin/git').            % sam-publish
 collector_linux_binary('ssh-keygen', '/usr/bin/ssh-keygen').
+collector_linux_binary(curl, '/usr/bin/curl').              % sam-alert
 
 % collector_linux_key_source(?Key, ?Name): the command that provides a host attribute
 collector_linux_key_source(os_name, os_release).

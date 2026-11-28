@@ -1,0 +1,27 @@
+# Egress only to the name server, the git server (443), the SMTP server and the Keybase
+# webhook host. A NetworkPolicy has no host names: the overlay replaces the placeholder
+# addresses (192.0.2.0/24 is the documentation range) with the addresses of its servers.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sam-alert
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sam-alert
+  policyTypes: ["Ingress", "Egress"]
+  ingress: []
+  egress:
+    - to:                                   # DNS
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to: [ { ipBlock: { cidr: 192.0.2.10/32 } } ]     # code.sbclab.net: the observations and the system repository
+      ports: [ { protocol: TCP, port: 443 } ]
+    - to: [ { ipBlock: { cidr: 192.0.2.25/32 } } ]     # the SMTP server (STARTTLS)
+      ports: [ { protocol: TCP, port: 587 } ]
+    - to: [ { ipBlock: { cidr: 192.0.2.44/32 } } ]     # the Keybase webhook bot
+      ports: [ { protocol: TCP, port: 443 } ]

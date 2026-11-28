@@ -1,0 +1,6 @@
+{
+  "schema_version": "1",
+  "defaults": { "notify": ["ops-keybase"] },
+  "channels": { "ops-keybase": { "type": "keybase_webhook", "url_env": "SAM_KEYBASE_WEBHOOK_URL" } },
+  "monitors": [ { "id": "typo", "metric": "temprature", "op": ">", "threshold": 50 } ]
+}

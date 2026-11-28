@@ -20,6 +20,7 @@ embedded(sam_profiles_schema_text, 'schemas/profiles.schema.json').
 embedded(sam_thresholds_schema_text, 'schemas/thresholds.schema.json').
 embedded(sam_tlc_result_schema_text, 'schemas/tlc-result.schema.json').
 embedded(sam_observation_commit_schema_text, 'schemas/observation-commit.schema.json').
+embedded(sam_monitors_schema_text, 'schemas/monitors.schema.json').
 embedded(sam_tlc_pin_text, 'ext/tla2tools.jar.sha256').
 
 main :-

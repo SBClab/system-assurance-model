@@ -68,6 +68,7 @@ Schema: [`schemas/system.schema.json`](../../schemas/system.schema.json), embedd
 | `tla.specification`, `tla.configuration` | no, both or neither | The system's TLA+ composition and TLC configuration. Must exist; `make tla-system` model-checks them ([below](#model-checking-the-composition)) |
 | `validation.profile` | no | The selected profile; must be a key of `profiles` in the `validation.profiles` file |
 | `validation.profiles`, `validation.thresholds` | no | [Profiles and thresholds](#validation-profiles-and-thresholds); valid against `schemas/profiles.schema.json` and `schemas/thresholds.schema.json` |
+| `alerting.monitors` | no | The alert monitors and channels of `sam-alert` ([alerting.md](../alerting.md)); valid against `schemas/monitors.schema.json` and the checks of `src/alert_config.pl`; must exist |
 | `observations.repository` | no | The `sam-<system>-observations` repository; `https://` only |
 | `observations.allowed_signers` | no | The observer signing keys (#8); must exist |
 

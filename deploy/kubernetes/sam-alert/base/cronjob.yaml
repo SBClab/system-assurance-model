@@ -1,0 +1,55 @@
+# sam-alert as a CronJob (issue #33, docs/alerting.md). Generic: the namespace, the names,
+# the image tag and the repository URLs belong to the overlay of the installation.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sam-alert
+spec:
+  schedule: "*/5 * * * *"
+  # a run that is still going when the next is due is not started twice: two runs on the same
+  # state files would tell things twice
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 240
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 0                 # the next run is the retry; a send failure is not a failed job
+      activeDeadlineSeconds: 240
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: sam-alert
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: sam-alert
+              image: code.sbclab.net/sbc/sam-alert:ENGINE_COMMIT      # the overlay sets the tag
+              # OBSERVATIONS_URL, SYSTEM_URL, SYSTEM_REV: a ConfigMap of the overlay
+              # READ_TOKEN, SAM_SMTP_USER, SAM_SMTP_PASSWORD, SAM_KEYBASE_WEBHOOK_URL: a Secret of
+              # the overlay (never in this repository, never in an argument)
+              envFrom:
+                - configMapRef: { name: sam-alert }
+                - secretRef: { name: sam-alert }
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities: { drop: ["ALL"] }
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits: { cpu: 500m, memory: 512Mi }
+              volumeMounts:
+                - { name: data, mountPath: /data }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: data
+              persistentVolumeClaim: { claimName: sam-alert }
+            - name: tmp
+              emptyDir: {}
