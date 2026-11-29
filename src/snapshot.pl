@@ -115,14 +115,15 @@ snapshot_rel_errors([R|T], N, Index, Errors) :-
     json_get(R, type, Rel),
     json_get(R, from, From),
     json_get(R, to, To),
+    format_to_atom(L, '~w ~w -> ~w', [Rel, From, To]),
     format_to_atom(Pf, '/relationships/~w/from', [N]),
     format_to_atom(Pt, '/relationships/~w/to', [N]),
-    snapshot_end_errors(From, Pf, Index, FromType, E1),
-    snapshot_end_errors(To, Pt, Index, ToType, E2),
+    snapshot_end_errors(L, From, Pf, Index, FromType, E1),
+    snapshot_end_errors(L, To, Pt, Index, ToType, E2),
     (   nonvar(FromType), nonvar(ToType)
     ->  snapshot_endpoints(Rel, FromTypes, ToTypes),
-        snapshot_type_error(Rel, from, FromType, FromTypes, Pf, E3),
-        snapshot_type_error(Rel, to, ToType, ToTypes, Pt, E4)
+        snapshot_type_error(L, from, FromType, FromTypes, Pf, E3),
+        snapshot_type_error(L, to, ToType, ToTypes, Pt, E4)
     ;   E3 = [], E4 = []
     ),
     N1 is N + 1,
@@ -133,18 +134,20 @@ snapshot_rel_errors([R|T], N, Index, Errors) :-
     append(E1234, Rest, Errors).
 
 % FromType/ToType stay unbound when the entity does not exist.
-snapshot_end_errors(Id, P, Index, Type, Errors) :-
+snapshot_end_errors(L, Id, P, Index, Type, Errors) :-
+
     (   memberchk(Id-Type0, Index)
     ->  Type = Type0, Errors = []
-    ;   format_to_atom(M, 'relationship references unknown entity ~w', [Id]),
+    ;   format_to_atom(M, 'relationship ~w references unknown entity ~w', [L, Id]),
         Errors = [error(P, M)]
     ).
 
-snapshot_type_error(Rel, End, Type, Allowed, P, Errors) :-
+snapshot_type_error(L, End, Type, Allowed, P, Errors) :-
+
     (   memberchk(Type, Allowed)
     ->  Errors = []
-    ;   format_to_atom(M, '~w: ~w entity of type ~w is not allowed, expected one of ~w',
-                       [Rel, End, Type, Allowed]),
+    ;   format_to_atom(M, 'relationship ~w: ~w entity of type ~w is not allowed, expected one of ~w',
+                       [L, End, Type, Allowed]),
         Errors = [error(P, M)]
     ).
 
