@@ -69,7 +69,7 @@ test_cli_malformed_json_is_invalid :-
 test_cli_json_output_is_stable :-
     t_cli([validate, model, 'examples/invalid/dangling-relationship.json', '--format', json],
           1, Out, ''),
-    Out == '{"valid":false,"command":"model","file":"examples/invalid/dangling-relationship.json","errors":[{"path":"/relationships/1/to","message":"relationship references unknown entity service:missing","entity":"service:s"}]}\n'.
+    Out == '{"valid":false,"command":"model","file":"examples/invalid/dangling-relationship.json","errors":[{"path":"/relationships/1/to","message":"relationship depends_on service:s -> service:missing references unknown entity service:missing","entity":"service:s"}]}\n'.
 
 test_cli_json_valid_output :-
     t_cli([validate, model, 'examples/minimal-snapshot.json', '--format', json], 0, Out, ''),
