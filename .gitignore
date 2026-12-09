@@ -7,3 +7,5 @@ tla/states/
 obs.git
 state.json
 .DS_Store
+
+**/System_TTrace_*

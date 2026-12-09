@@ -1,0 +1,22 @@
+# The installation for sbclab. The Secret is made by hand, never committed (README).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: sam-sbclab
+resources:
+  - namespace.yaml
+  - ../base
+images:
+  - name: code.sbclab.net/sbc/sam-export
+    newTag: "7"                    # the tag pushed with build-image.sh
+configMapGenerator:
+  - name: sam-export
+    literals:
+      - OBSERVATIONS_URL=https://code.sbclab.net/SBC/sam-sbclab-observations.git
+      - SYSTEM_URL=https://code.sbclab.net/SBC/sam-sbclab.git
+      - SYSTEM_REV=main
+patches:
+  - target: { kind: NetworkPolicy, name: sam-export }
+    patch: |-
+      - op: replace
+        path: /spec/egress/1/to/0/ipBlock/cidr
+        value: 192.168.11.61/32     # code.sbclab.net as the cluster resolves it (CoreDNS override), not the public address

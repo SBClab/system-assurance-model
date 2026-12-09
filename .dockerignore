@@ -1,0 +1,5 @@
+# host build outputs must not reach the Linux build stages
+build
+ui/node_modules
+ui/dist
+ui/test-results

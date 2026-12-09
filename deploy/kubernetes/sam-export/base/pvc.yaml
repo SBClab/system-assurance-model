@@ -1,0 +1,13 @@
+# history.duckdb, the observations mirror, the system checkout and the export. A derived cache:
+# all of it can be rebuilt from the repositories. The storage class must be a block volume
+# (DuckDB on NFS is not safe).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sam-export
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: longhorn-2replica
+  resources:
+    requests:
+      storage: 10Gi

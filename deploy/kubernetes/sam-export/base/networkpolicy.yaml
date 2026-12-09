@@ -1,0 +1,32 @@
+# The exporter reaches DNS and the git server only (the overlay replaces the documentation
+# address); the web pod reaches nothing and nothing in the cluster reaches it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sam-export
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: sam-export }
+  policyTypes: ["Ingress", "Egress"]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to: [ { ipBlock: { cidr: 192.0.2.10/32 } } ]
+      ports: [ { protocol: TCP, port: 443 } ]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sam-ui
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: sam-ui }
+  policyTypes: ["Ingress", "Egress"]
+  ingress: []
+  egress: []

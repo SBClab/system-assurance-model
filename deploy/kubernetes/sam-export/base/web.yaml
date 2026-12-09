@@ -1,0 +1,61 @@
+# The static UI. No ingress and no authentication here: the snapshots hold serial numbers,
+# addresses and host names, so it is reachable by `kubectl port-forward` only (NetworkPolicy).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sam-ui
+spec:
+  replicas: 1
+  strategy: { type: Recreate }      # ReadWriteOnce volume
+  selector:
+    matchLabels: { app.kubernetes.io/name: sam-ui }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: sam-ui }
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets: [ { name: pullsecret } ]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: site
+          image: code.sbclab.net/sbc/sam-export:ENGINE_COMMIT
+          command: ["/bin/sh", "-c", "cp -R /usr/local/share/sam/ui/. /site/ && ln -s /data/www/export /site/export"]
+          securityContext: &locked
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: site, mountPath: /site }
+      containers:
+        - name: nginx
+          image: nginxinc/nginx-unprivileged:1.28-alpine
+          ports: [ { name: http, containerPort: 8080 } ]
+          readinessProbe: { httpGet: { path: /, port: http } }
+          securityContext: *locked
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: 500m, memory: 128Mi }
+          volumeMounts:
+            - { name: site, mountPath: /usr/share/nginx/html, readOnly: true }
+            - { name: data, mountPath: /data, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: site
+          emptyDir: {}
+        - name: data
+          persistentVolumeClaim: { claimName: sam-export }
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sam-ui
+spec:
+  selector: { app.kubernetes.io/name: sam-ui }
+  ports: [ { name: http, port: 80, targetPort: http } ]

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://code.sbclab.net/SBC/system-assurance-model/schemas/ui-export-manifest.schema.json",
+  "title": "SAM read-only UI export manifest",
+  "type": "object",
+  "required": ["system_id", "system_revision", "engine_revision", "generated_at", "hosts"],
+  "additionalProperties": false,
+  "properties": {
+    "system_id": { "type": "string", "minLength": 1 },
+    "system_revision": { "type": "string", "minLength": 1 },
+    "engine_revision": { "type": "string", "minLength": 1 },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "hosts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["host_id", "status", "head_commit", "seq", "generated_at", "commits_exported", "commits_skipped", "findings"],
+        "additionalProperties": false,
+        "properties": {
+          "host_id": { "type": "string", "pattern": "^host:" },
+          "status": { "enum": ["accepted", "unchanged", "stale", "rejected", "silent"] },
+          "head_commit": { "type": "string" },
+          "seq": { "type": ["integer", "null"] },
+          "generated_at": { "type": ["string", "null"], "format": "date-time" },
+          "commits_exported": { "type": "integer", "minimum": 0 },
+          "commits_skipped": { "type": "integer", "minimum": 0 },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["code", "message"],
+              "additionalProperties": false,
+              "properties": {
+                "code": { "type": "string" },
+                "message": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

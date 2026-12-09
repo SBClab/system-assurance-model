@@ -19,6 +19,14 @@
 % Exit codes: 0 every host is accepted or unchanged and fresh, 1 findings or an invalid
 % system, 2 usage or an error that stops the run (repository, state file, clock).
 
+:- dynamic(vobs_history_trace/0).
+
+vobs_trace_stack(Stage) :-
+    ( vobs_history_trace
+    -> statistics(global_stack,[G,_]), statistics(trail_stack,[T,_]),
+       format('  stage=~w global_bytes=~w trail_bytes=~w~n',[Stage,G,T])
+    ; true ).
+
 % --- command line ------------------------------------------------------------------------------
 
 vobs_usage('usage: sam-verify SYSTEM_DIR --repo GITDIR --state FILE [--now TIMESTAMP] [--format text|json] [--no-update]\n').
@@ -80,6 +88,21 @@ vobs_run_system(Opts, Dir, Format, Code, Out, Err) :-
 % valid system (used by sam-alert as well): nothing is written but the private TMPDIR next
 % to the state file. State is what the file held, NewState with the accepted hosts.
 vobs_verify_system(Opts, Dir, Cfg, Results, State, NewState) :-
+    vobs_config_state(Opts, Dir, Cfg, _StateFile, State),
+    vobs_verify(Cfg, Results),
+    (   Results == [] -> throw(vobs('allowed_signers lists no host (principals host:<label>) and the repository has no branch obs/<label>: nothing to verify')) ; true ),
+    vobs_new_state(State, Results, NewState).
+
+% Shared configuration setup without verifying the live branch heads. Historical
+% one-commit workers use this so a stale/rejected current head does not block history.
+vobs_history_config(Dir, Repo, Now, WorkerId, Cfg) :-
+    ( environ('TMPDIR', TmpBase), TmpBase \== '' -> true ; TmpBase = '/tmp' ),
+    atom_concat(TmpBase, '/sam-history-worker-', Prefix),
+    atom_concat(Prefix, WorkerId, StateFile),
+    vobs_config_state([repo=Repo,state=StateFile,now=Now], Dir,
+                      Cfg, _StateFile, _State).
+
+vobs_config_state(Opts, Dir, Cfg, StateFile, State) :-
     sam_manifest(Dir, Manifest),
     (   json_get(Manifest, observations, O), json_get(O, allowed_signers, Rel)
     ->  system_join(Dir, Rel, Allowed0)
@@ -96,10 +119,7 @@ vobs_verify_system(Opts, Dir, Cfg, Results, State, NewState) :-
     ( collector_platform(Uname, Platform) -> true ; throw(vobs('unsupported platform')) ),
     (   memberchk(now=Now, Opts) -> true ; collector_common(real, date, Now) ),
     vobs_read_state(StateFile, State),
-    Cfg = cfg(Platform, GitDir, Allowed, MaxAge, Skew, Now, State),
-    vobs_verify(Cfg, Results),
-    (   Results == [] -> throw(vobs('allowed_signers lists no host (principals host:<label>) and the repository has no branch obs/<label>: nothing to verify')) ; true ),
-    vobs_new_state(State, Results, NewState).
+    Cfg = cfg(Platform, GitDir, Allowed, MaxAge, Skew, Now, State).
 
 % --- files ---------------------------------------------------------------------------------------
 
@@ -280,15 +300,22 @@ vobs_stale(cfg(_, _, _, MaxAge, Skew, Now, _), s(_, _, Gen, _), Fs) :-
 % the checks in order. Content is parsed only after the signature and the tree are good,
 % a file only after its size is within the limit and its digest matches.
 vobs_judge(Cfg, H, Label, Oid, State, Known, Findings, Details, Seq, Gen) :-
+    vobs_judge(Cfg,H,Label,Oid,State,Known,Findings,Details,Seq,Gen,_Snapshot).
+
+vobs_judge(Cfg, H, Label, Oid, State, Known, Findings, Details, Seq, Gen, Snapshot) :-
     (   vobs_git_ok(Cfg, ['cat-file', commit, Oid], 20000, Codes)
     ->  obsv_parse_commit(Codes, Parsed),
+        vobs_trace_stack(commit_parse),
         (   Parsed = error(M) -> Findings = [finding(commit, M)], Details = none
         ;   Parsed = commit(_, _, Sig, Payload),
             vobs_signature(Cfg, H, Sig, Payload, SigFs),
+            vobs_trace_stack(signature_check),
             vobs_tree(Cfg, Label, Oid, TreeFs, Blobs),
+            vobs_trace_stack(tree_check),
             append(SigFs, TreeFs, Early),
             (   Early \== [] -> Findings = Early, Details = none
-            ;   vobs_content(Cfg, H, Label, Oid, State, Known, Blobs, Findings, Details, Seq, Gen)
+            ;   vobs_content(Cfg, H, Label, Oid, State, Known, Blobs, Findings, Details, Seq, Gen, Snapshot),
+                vobs_trace_stack(content_check)
             )
         )
     ;   Findings = [finding(git, 'git cannot read the commit object')], Details = none
@@ -334,7 +361,7 @@ vobs_tree(Cfg, Label, Oid, Findings, Blobs) :-
     ).
 
 % sizes, record, digest, snapshot, namespace, order, time
-vobs_content(Cfg, _, Label, Oid, State, Known, blobs(RO, SO), Findings, Details, Seq, Gen) :-
+vobs_content(Cfg, _, Label, Oid, State, Known, blobs(RO, SO), Findings, Details, Seq, Gen, Snapshot) :-
     obsv_limit(record_bytes, MaxR), obsv_limit(snapshot_bytes, MaxS),
     vobs_blob_size(Cfg, RO, RS), vobs_blob_size(Cfg, SO, SS),
     (   ( RS == unknown ; SS == unknown )
@@ -344,7 +371,7 @@ vobs_content(Cfg, _, Label, Oid, State, Known, blobs(RO, SO), Findings, Details,
         (   SizeFs \== [] -> Findings = SizeFs, Details = none
         ;   vobs_record(Cfg, Label, RO, MaxR, Record, RecFs),
             (   RecFs \== [] -> Findings = RecFs, Details = none
-            ;   vobs_after_record(Cfg, Label, Oid, State, Known, SO, MaxS, Record, Findings, Details, Seq, Gen)
+            ;   vobs_after_record(Cfg, Label, Oid, State, Known, SO, MaxS, Record, Findings, Details, Seq, Gen, Snapshot)
             )
         )
     ).
@@ -378,33 +405,96 @@ vobs_record(Cfg, Label, Oid, Max, Record, Findings) :-
         )
     ).
 
-vobs_after_record(Cfg, Label, Oid, State, Known, SO, MaxS, Record, Findings, Details, Seq, Gen) :-
+vobs_after_record(Cfg, Label, Oid, State, Known, SO, MaxS, Record, Findings, Details, Seq, Gen, Snapshot) :-
     json_get(Record, seq, Seq), json_get(Record, generated_at, Gen), json_get(Record, complete, Complete),
     Details = d(Seq, Gen, Complete),
     Cfg = cfg(_, _, _, MaxAge, Skew, Now, _),
     % order and time need only the record
-    (   State = s(Last, LSeq, LGen, _)
+    (   State = history
+    ->  OrderFs = [], TimeFs = []
+    ;   State = s(Last, LSeq, LGen, _)
     ->  (   vobs_git(Cfg, ['merge-base', '--is-ancestor', Last, Oid], 64, 0, _) -> FF = yes ; FF = no ),
         obsv_order_findings(state(Last, LSeq, LGen), Record, FF, OrderFs)
     ;   OrderFs = []
     ),
-    obsv_time_findings(Now, MaxAge, Skew, Gen, TimeFs),
-    (   vobs_snapshot(Cfg, Label, SO, MaxS, Known, Record, SnapFs) -> true ; SnapFs = [finding(git, 'internal error reading snapshot.json')] ),
+    ( State == history -> true ; obsv_time_findings(Now, MaxAge, Skew, Gen, TimeFs) ),
+    (   vobs_snapshot(Cfg, Label, SO, MaxS, Known, Record, SnapFs, Snapshot)
+    -> true
+    ; SnapFs = [finding(git, 'internal error reading snapshot.json')], Snapshot = none ),
     append(OrderFs, TimeFs, F1), append(F1, SnapFs, Findings).
 
+% vobs_history_fold(+Cfg,+Host,+Head,+Checkpoint,+Limit,+Consumer,+Acc0,-Acc,-Next)
+% Consumer is called once per commit as Consumer(Row,Acc0,Acc). Snapshot data is
+% passed to the consumer and not retained by the history reader. Row is
+% verified(Oid,Snapshot,Seq,GeneratedAt) or skipped(Oid,Findings).
+vobs_history_fold(Cfg, Host, Head, Checkpoint, Limit, Consumer, Acc0, Acc, Next) :-
+    integer(Limit), Limit > 0,
+    obsv_host_label(Host, Label),
+    vobs_history_oids(Cfg, Head, Checkpoint, Limit, Oids, Next),
+    fold_history(Cfg,Host,Label,Oids,Consumer,Acc0,Acc).
+
+% vobs_history_oids(+Cfg,+Head,+Checkpoint,+Limit,-Oids,-Last): bounded first-parent
+% commits after Checkpoint; Last is the last returned oid (or none).
+vobs_history_oids(Cfg, Head, Checkpoint, Limit, Batch, Next) :-
+    integer(Limit), Limit > 0,
+    ( Checkpoint == none -> Exclude = []
+    ; vobs_git(Cfg, ['merge-base', '--is-ancestor', Checkpoint, Head], 64, 0, _)
+      -> Exclude = []
+    ; throw(vobs('history checkpoint is not an ancestor of the accepted head; rebuild required'))
+    ),
+    append(['rev-list', '--first-parent', '--reverse', Head], Exclude, Args),
+    ( vobs_git_ok(Cfg, Args, 10485760, Codes) -> true
+    ; throw(vobs('cannot walk first-parent observation history')) ),
+    obsv_split(Codes, 10, Lines0), ( append(Lines,[[]],Lines0) -> true ; Lines=Lines0 ),
+    findall(O, (member(L,Lines), L\==[], atom_codes(O,L)), Oids0),
+    (   Checkpoint == none -> Oids=Oids0
+    ;   drop_through(Checkpoint,Oids0,Oids) -> true
+    ;   throw(vobs('history checkpoint is not on the first-parent chain; rebuild required'))
+    ),
+    history_batch(Limit,Oids,Batch,Next).
+
+% Compatibility collector for small fixtures only; production callers should fold.
+vobs_history(Cfg, Host, Head, Checkpoint, Limit, Rows, Next) :-
+    vobs_history_fold(Cfg,Host,Head,Checkpoint,Limit,vobs_history_collect,[],Rev,Next),
+    reverse(Rev,Rows).
+
+vobs_history_collect(Row, Rows0, [Row|Rows0]).
+
+drop_through(C,[C|T],T) :- !.
+drop_through(C,[_|T],R) :- drop_through(C,T,R).
+
+history_batch(0,_,[],none) :- !.
+history_batch(_,[],[],none).
+history_batch(N,[Oid|T],[Oid|Batch],Next) :-
+    N > 0, N1 is N-1,
+    history_batch(N1,T,Batch,Rest),
+    (Rest == none -> Next=Oid ; Next=Rest).
+
+fold_history(_,_,_,[],_,Acc,Acc).
+fold_history(Cfg,H,L,[Oid|T],Consumer,Acc0,Acc) :-
+    once(vobs_judge(Cfg,H,L,Oid,history,[],Fs,_Details,Seq,Gen,Snap)),
+    ( Fs == []
+    -> Row=verified(Oid,Snap,Seq,Gen)
+    ; Row=skipped(Oid,Fs) ),
+    once(call(Consumer,Row,Acc0,Acc1)),
+    fold_history(Cfg,H,L,T,Consumer,Acc1,Acc).
+
 % the snapshot: digest first, then structure, then what it says about the host
-vobs_snapshot(Cfg, Label, Oid, Max, Known, Record, Findings) :-
+vobs_snapshot(Cfg, Label, Oid, Max, Known, Record, Findings, Snapshot) :-
     vobs_blob_file(Cfg, Oid, 'snapshot.json', Max, File, Status),
     (   Status \== 0 -> Findings = [finding(git, 'git cannot read snapshot.json')]
     ;   collector_sha256_file(File, Sha, Bytes),
         obsv_digest_findings(Record, Sha, Bytes, DigestFs),
-        (   DigestFs \== [] -> Findings = DigestFs
+        vobs_trace_stack(snapshot_digest),
+        (   DigestFs \== [] -> Findings = DigestFs, Snapshot = none
         ;   sam_load(File, Loaded),
+            vobs_trace_stack(snapshot_json_parse),
             (   Loaded = ok(Snapshot), Snapshot = json(_)
             ->  sam_schema(Schema), obsv_snapshot_findings(Schema, Label, Known, Record, Snapshot, Findings)
-            ;   Findings = [finding(snapshot, 'snapshot.json is not a JSON object')]
+            ;   Findings = [finding(snapshot, 'snapshot.json is not a JSON object')], Snapshot = none
             )
         ),
+        vobs_trace_stack(snapshot_semantics),
         delete_file(File)
     ).
 

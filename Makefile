@@ -16,6 +16,16 @@
 #   make verify-observations SYSTEM=<dir> OBSERVATIONS=<git dir> STATE=<file> [FORMAT=json] [NOW=<timestamp>]
 #                   verify the heads of the observation branches against the system's allowed_signers
 #   make verify-test  build sam-verify and test the binary
+#   make history-snapshot SYSTEM=<dir> OBSERVATIONS=<git dir> HOST=host:ID COMMIT=OID
+#                   verify one historical commit in an isolated worker and print typed CSV
+#   make history-ingest DB=<file> CSV=<file> DUCKDB_HOME=<dir> [SCHEMA=export/history-schema.sql]
+#                   create the DuckDB schema and transactionally ingest one worker CSV
+#   make history SYSTEM=<dir> OBSERVATIONS=<git dir> DB=<file> VERIFY_STATE=<file> DUCKDB_HOME=<dir>
+#                   verify heads, walk from DuckDB checkpoints and ingest a bounded historical batch
+#   make history-pod  build the pod-side history binaries with Linux platform tools only
+#   make export SYSTEM=<dir> OBSERVATIONS=<git dir> DB=<file> VERIFY_STATE=<file> DUCKDB_HOME=<dir> OUT=<dir> [PARQUET_DIR=<dir>]
+#                   write the static UI export from verified heads and DuckDB history
+#   make export-test  run the exporter end-to-end on a crafted signed observation repo
 #   make alert      build build/sam-alert: alerts on the accepted observations (#33)
 #   make alert-test build sam-alert and test the binary with a crafted observations repository and a fake sender
 #   make edit       build build/sam-edit: list, search, add, modify and delete entities of a system's model
@@ -62,8 +72,12 @@ PUBLISH = build/sam-publish$(SUFFIX)
 VERIFY = build/sam-verify$(SUFFIX)
 EDIT = build/sam-edit$(SUFFIX)
 ALERT = build/sam-alert$(SUFFIX)
+HISTORY_SNAPSHOT = build/sam-history-snapshot$(SUFFIX)
+HISTORY_INGEST = build/sam-history-ingest$(SUFFIX)
+HISTORY = build/sam-history$(SUFFIX)
+EXPORTER = build/sam-export$(SUFFIX)
 
-.PHONY: all sam sam-test edit edit-test alert alert-test system system-test collect collect-test verify verify-observations verify-test check embed build-data validate-system tla-check tla-system tla-system-test clean docker-check docker-sam docker-sam-test docker-system-test docker-collect docker-collect-test docker-verify docker-verify-test docker-alert docker-alert-test docker-edit docker-edit-test docker-embed
+.PHONY: all sam sam-test edit edit-test alert alert-test system system-test collect collect-test verify verify-observations verify-test history-benchmark history-snapshot history-ingest history history-pod history-query-test export export-test check embed build-data validate-system tla-check tla-system tla-system-test clean docker-check docker-sam docker-sam-test docker-system-test docker-collect docker-collect-test docker-verify docker-verify-test docker-alert docker-alert-test docker-edit docker-edit-test docker-embed
 
 all: sam
 
@@ -271,6 +285,46 @@ system-test: sam
 # the observations repository and writes the state file (the last accepted commits).
 verify: build-data
 	$(GPLC) -o $(VERIFY) scripts/verify_main.pl $(ENGINE) $(BUILD_DATA) collectors/*/*.pl $(NATIVE_C) $(LIBS)
+
+# Benchmark bounded history verification against a local mirror. Input repositories remain read-only.
+history-benchmark: build-data
+	$(GPLC) -o build/sam-history-benchmark$(SUFFIX) scripts/history_benchmark_main.pl $(ENGINE) $(BUILD_DATA) collectors/*/*.pl $(NATIVE_C) $(LIBS)
+	@if [ -z "$(SYSTEM)" ] || [ -z "$(OBSERVATIONS)" ] || [ -z "$(HOST)" ] || [ -z "$(COMMITS)" ]; then echo "usage: make history-benchmark SYSTEM=<dir> OBSERVATIONS=<git dir> HOST=host:ID COMMITS=N"; exit 2; fi
+	build/sam-history-benchmark$(SUFFIX) "$(SYSTEM)" --repo "$(OBSERVATIONS)" --host "$(HOST)" --commits "$(COMMITS)"
+
+# Verify one historical commit in an isolated process and emit normalized CSV.
+history-snapshot: build-data
+	$(MAKE) history-pod
+	@if [ -z "$(SYSTEM)" ] || [ -z "$(OBSERVATIONS)" ] || [ -z "$(HOST)" ] || [ -z "$(COMMIT)" ]; then echo "usage: make history-snapshot SYSTEM=<dir> OBSERVATIONS=<git dir> HOST=host:ID COMMIT=OID"; exit 2; fi
+	$(HISTORY_SNAPSHOT) "$(SYSTEM)" --repo "$(OBSERVATIONS)" --host "$(HOST)" --commit "$(COMMIT)"
+
+history-ingest: history-pod
+	@if [ -z "$(DB)" ] || [ -z "$(CSV)" ] || [ -z "$(DUCKDB_HOME)" ]; then echo "usage: make history-ingest DB=<file> CSV=<file> DUCKDB_HOME=<dir> [SCHEMA=export/history-schema.sql]"; exit 2; fi
+	$(HISTORY_INGEST) "$(DB)" "$(CSV)" "$(DUCKDB_HOME)" "$(if $(SCHEMA),$(SCHEMA),export/history-schema.sql)"
+
+history: history-pod
+	@if [ -z "$(SYSTEM)" ] || [ -z "$(OBSERVATIONS)" ] || [ -z "$(DB)" ] || [ -z "$(VERIFY_STATE)" ] || [ -z "$(DUCKDB_HOME)" ]; then echo "usage: make history SYSTEM=<dir> OBSERVATIONS=<git dir> DB=<file> VERIFY_STATE=<file> DUCKDB_HOME=<dir> [MAX_COMMITS=500] [SCHEMA=export/history-schema.sql] [NOW=TIMESTAMP]"; exit 2; fi
+	@if [ -n "$(NOW)" ]; then set -- --now "$(NOW)"; else set --; fi; \
+	$(HISTORY) "$(SYSTEM)" --repo "$(OBSERVATIONS)" --db "$(DB)" --verify-state "$(VERIFY_STATE)" --duckdb-home "$(DUCKDB_HOME)" --max-commits "$(if $(MAX_COMMITS),$(MAX_COMMITS),500)" --schema "$(if $(SCHEMA),$(SCHEMA),export/history-schema.sql)" "$$@"
+
+export: history-pod
+	@if [ -z "$(SYSTEM)" ] || [ -z "$(OBSERVATIONS)" ] || [ -z "$(DB)" ] || [ -z "$(VERIFY_STATE)" ] || [ -z "$(DUCKDB_HOME)" ] || [ -z "$(OUT)" ]; then echo "usage: make export SYSTEM=<dir> OBSERVATIONS=<git dir> DB=<file> VERIFY_STATE=<file> DUCKDB_HOME=<dir> OUT=<dir> [NOW=TIMESTAMP]"; exit 2; fi
+	@if [ -n "$(NOW)" ]; then set -- --now "$(NOW)"; else set --; fi; \
+	$(EXPORTER) "$(SYSTEM)" --repo "$(OBSERVATIONS)" --history "$(DB)" --verify-state "$(VERIFY_STATE)" --duckdb-home "$(DUCKDB_HOME)" --out "$(OUT)" --schema "$(if $(SCHEMA),$(SCHEMA),export/history-schema.sql)" --queries "$(if $(QUERIES),$(QUERIES),export/history-queries.sql)" $(if $(PARQUET_DIR),--parquet-dir "$(PARQUET_DIR)") "$$@"
+
+export-test: history-pod
+	SAM_EXPORT="$(EXPORTER)" SAM_HISTORY="$(HISTORY)" SAM_HISTORY_SNAPSHOT="$(HISTORY_SNAPSHOT)" SAM_HISTORY_INGEST="$(HISTORY_INGEST)" SAM_DUCKDB="$(if $(DUCKDB),$(DUCKDB),duckdb)" sh tests/export-test.sh
+
+# Pod binaries are built for the target Linux architecture by the export image build.
+history-pod: build-data
+	@case "$$(uname -s)" in Linux) ;; *) echo "history-pod binaries must be built in the Linux target image"; exit 2 ;; esac
+	$(GPLC) -o $(HISTORY) scripts/history_main.pl $(ENGINE) $(BUILD_DATA) export/history_runtime.pl export/history_platform_linux.pl collectors/common/*.pl collectors/native/*.pl $(NATIVE_C) $(LIBS)
+	$(GPLC) -o $(HISTORY_SNAPSHOT) scripts/history_snapshot_main.pl $(ENGINE) $(BUILD_DATA) export/history_runtime.pl export/history_platform_linux.pl collectors/common/*.pl collectors/native/*.pl $(NATIVE_C) $(LIBS)
+	$(GPLC) -o $(HISTORY_INGEST) scripts/history_ingest_main.pl $(ENGINE) $(BUILD_DATA) export/history_runtime.pl export/history_platform_linux.pl collectors/common/*.pl collectors/native/*.pl $(NATIVE_C) $(LIBS)
+	$(GPLC) -o $(EXPORTER) scripts/export_main.pl $(ENGINE) $(BUILD_DATA) export/history_runtime.pl export/history_platform_linux.pl export/export_run.pl collectors/common/*.pl collectors/native/*.pl $(NATIVE_C) $(LIBS)
+
+history-query-test:
+	DUCKDB="$(if $(DUCKDB),$(DUCKDB),duckdb)" sh tests/test_history_queries.sh
 
 verify-observations: verify
 	@if [ -z "$(SYSTEM)" ] || [ -z "$(OBSERVATIONS)" ] || [ -z "$(STATE)" ]; then \
@@ -491,3 +545,16 @@ docker-edit-test: build-data
 
 docker-embed:
 	$(DOCKER) embed SUFFIX=-docker
+
+# Svelte static UI (separate from the Prolog check suite).
+.PHONY: ui ui-test ui-fixture
+ui:
+	cd ui && npm ci && npm run build
+
+# Vitest, then the Playwright smoke test on ui/fixtures/export (needs: cd ui && npx playwright install chromium).
+ui-test:
+	cd ui && npm ci && npm test && npx playwright test
+
+# Regenerate ui/fixtures/export from examples/ (synthetic data only).
+ui-fixture:
+	node ui/fixtures/generate.mjs

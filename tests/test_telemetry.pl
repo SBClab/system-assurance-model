@@ -37,6 +37,12 @@ test_tel_value_types :-
     telemetry_value_ok(number, 5.5), telemetry_value_ok(boolean, false), \+ telemetry_value_ok(boolean, 1),
     telemetry_value_ok(object, json([a=1])).
 
+test_tel_counter_rate_and_reset_edges :-
+    telemetry_rate(100, 1000, 160, 1006, R), R =:= 10.0,
+    telemetry_rate(7, 10, 7, 11, Zero), Zero =:= 0.0,
+    \+ telemetry_rate(160, 1006, 20, 1012, _),
+    \+ telemetry_rate(1, 10, 2, 10, _).
+
 % --- smartctl parsing --------------------------------------------------------------------
 
 t_tel_ata('{"smartctl":{"exit_status":0},"smart_status":{"passed":true},"temperature":{"current":41},"power_on_time":{"hours":100},"ata_smart_attributes":{"table":[{"id":5,"raw":{"value":8}},{"id":197,"raw":{"value":2}},{"id":198,"raw":{"value":0}},{"id":1,"raw":{"value":999}}]}}').

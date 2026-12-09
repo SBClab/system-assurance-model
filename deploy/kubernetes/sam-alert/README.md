@@ -5,7 +5,7 @@ The alerter of issue #33 ([docs/alerting.md](../../../docs/alerting.md)) as a Cr
 | File | What |
 |---|---|
 | `../Dockerfile.sam-alert` | the image: `sam-alert` (built with `make alert` in the prolog-utilities image), git, ssh-keygen, curl, CA certificates, the wrapper; tag it with the engine commit |
-| `sam-alert-run.sh` | the entry point: fetches the observations and the system repository with the forced git settings of [remote-observer.md](../../../docs/security/remote-observer.md#reading-the-observations-the-engine-side), then runs `sam-alert`, with `--fetch-failed` when the fetch of the observations failed |
+| `sam-alert-run.sh` | the entry point: fetches the observations and the system repository (`../sam-fetch.sh`, shared with sam-export) with the forced git settings of [remote-observer.md](../../../docs/security/remote-observer.md#reading-the-observations-the-engine-side), then runs `sam-alert`, with `--fetch-failed` when the fetch of the observations failed |
 | `base/` | generic kustomize base: CronJob, PVC, NetworkPolicy |
 | `example/` | what an installation's overlay looks like (names, image tag, repository URLs, addresses, the Secret). The installation's own overlay and Secret live outside this repository |
 

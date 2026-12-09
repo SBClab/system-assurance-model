@@ -72,6 +72,11 @@ collector_space(9).
 collector_space(10).
 collector_space(13).
 
+% Shared by the Linux and BSD text parsers for hexadecimal escapes/masks.
+collector_hexval(C, V) :- C >= 48, C =< 57, !, V is C - 48.
+collector_hexval(C, V) :- C >= 97, C =< 102, !, V is C - 87.
+collector_hexval(C, V) :- C >= 65, C =< 70, V is C - 55.
+
 % collector_words(+Atom, -Words): split at white space, no empty words.
 collector_words(Atom, Words) :-
     atom_codes(Atom, Cs),

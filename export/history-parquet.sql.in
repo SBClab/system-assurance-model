@@ -1,0 +1,9 @@
+-- Substitute @CUTOFF@ with an RFC 3339 UTC timestamp and @OUT@ with the
+-- destination directory before executing with the pinned DuckDB CLI.
+COPY (
+    SELECT *
+    FROM history_series_monthly
+    WHERE observed_at < TIMESTAMPTZ '@CUTOFF@'
+)
+TO '@OUT@'
+(FORMAT PARQUET, PARTITION_BY (host_id, component_id, metric, month), COMPRESSION ZSTD);

@@ -22,6 +22,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/build/sam-alert /usr/local/bin/sam-alert
 COPY deploy/kubernetes/sam-alert/sam-alert-run.sh /usr/local/bin/sam-alert-run
+COPY deploy/kubernetes/sam-fetch.sh /usr/local/lib/sam-fetch.sh
 RUN chmod 0755 /usr/local/bin/sam-alert /usr/local/bin/sam-alert-run
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/sam-alert-run"]

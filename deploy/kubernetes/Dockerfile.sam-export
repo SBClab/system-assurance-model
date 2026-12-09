@@ -1,0 +1,59 @@
+# The history extractor is a Linux pod process, separate from sam-collect.
+# Use deploy/kubernetes/sam-export/build-image.sh to build and push one architecture
+# at a time, then combine the architecture tags into a manifest.
+
+ARG DUCKDB_VERSION=1.5.6
+
+# the static UI is the same for every architecture: build it on the build host
+FROM --platform=$BUILDPLATFORM node:22-slim AS ui
+WORKDIR /ui
+COPY ui/package.json ui/package-lock.json ./
+RUN npm ci
+COPY ui/ ./
+RUN npm run build
+
+FROM ghcr.io/codiepp/prolog-utilities:latest AS build
+USER root
+COPY . /src
+WORKDIR /src
+RUN make history-pod PLLIB=/home/user/lib/gprolog
+
+FROM debian:stable-slim
+ARG TARGETARCH
+ARG DUCKDB_VERSION
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl git openssh-client unzip \
+ && rm -rf /var/lib/apt/lists/* \
+ && case "$TARGETARCH" in \
+      amd64) DUCKDB_ARCH=amd64; DUCKDB_SHA="6e89deac1ebbc36eed0291caf8b567b030c7b86ac35998f71854e22b3c5d5e2f" ;; \
+      arm64) DUCKDB_ARCH=arm64; DUCKDB_SHA="c544e92c9b7c31fc53c2139802cabd8e2d1b2b3e3f933117f31611239c1402db" ;; \
+      *) echo "unsupported target architecture: $TARGETARCH" >&2; exit 2 ;; \
+    esac \
+ && curl -fsSL "https://github.com/duckdb/duckdb/releases/download/v${DUCKDB_VERSION}/duckdb_cli-linux-${DUCKDB_ARCH}.zip" -o /tmp/duckdb.zip \
+ && echo "${DUCKDB_SHA}  /tmp/duckdb.zip" | sha256sum -c - \
+ && unzip -p /tmp/duckdb.zip duckdb > /usr/local/bin/duckdb \
+ && chmod 0755 /usr/local/bin/duckdb \
+ && mkdir -p /opt/duckdb-home \
+ && HOME=/opt/duckdb-home /usr/local/bin/duckdb -no-stdin -c 'INSTALL json; LOAD json;' \
+ && rm -f /tmp/duckdb.zip
+
+COPY --from=build /src/build/sam-history /usr/local/bin/sam-history
+COPY --from=build /src/build/sam-history-snapshot /usr/local/bin/sam-history-snapshot
+COPY --from=build /src/build/sam-history-ingest /usr/local/bin/sam-history-ingest
+COPY --from=build /src/build/sam-export /usr/local/bin/sam-export
+COPY export/history-schema.sql /usr/local/share/sam/history-schema.sql
+COPY export/history-queries.sql /usr/local/share/sam/history-queries.sql
+COPY export/history-parquet.sql.in /usr/local/share/sam/history-parquet.sql.in
+COPY --from=ui /ui/dist /usr/local/share/sam/ui
+COPY deploy/kubernetes/sam-fetch.sh /usr/local/lib/sam-fetch.sh
+COPY --chmod=0755 deploy/kubernetes/sam-export/sam-export-run.sh /usr/local/bin/sam-export-run
+ENV DUCKDB_HOME=/opt/duckdb-home
+# GNU Prolog never frees atoms and every JSON string becomes one: the heads of all hosts in
+# one process pass the default 32768. shortcut: fixed ceiling, raise it if the fleet outgrows it.
+ENV MAX_ATOM=1048576
+# heap in KiB (default 32768): sam-export holds all hosts' snapshots and the derived facts
+ENV GLOBALSZ=262144
+RUN printf 'sam:x:10001:\n' >> /etc/group \
+ && printf 'sam:x:10001:10001:History worker:/data:/usr/sbin/nologin\n' >> /etc/passwd
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/sam-history"]

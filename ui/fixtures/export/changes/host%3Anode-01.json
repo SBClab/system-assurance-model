@@ -1,0 +1,1 @@
+[{"host_id":"host:node-01","entity_id":"host:node-01","attribute":"os_version","value":"14.2","from_value":"14.1","to_value":"14.2","from_commit":"a1b2c3d","to_commit":"e4f5a6b","from_at":"2026-12-01T03:00:00Z","to_at":"2026-12-02T03:00:00Z"}]

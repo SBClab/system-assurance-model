@@ -1,0 +1,63 @@
+# Fetch, import history, export. Suspended in the base: the first run is the backfill and is
+# started by hand (README), the overlay or `kubectl patch` then switches the schedule on.
+# No activeDeadlineSeconds: the backfill is a job made from this template and takes hours; a
+# hanging fetch ends by git's low speed limit.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sam-export
+spec:
+  schedule: "02 * * * *"
+  suspend: true
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 240
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: sam-export
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          imagePullSecrets: [ { name: pullsecret } ]    # only needed for a private registry
+          # the volume is ReadWriteOnce and the web pod holds it: run on the same node
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels: { app.kubernetes.io/name: sam-ui }
+                  topologyKey: kubernetes.io/hostname
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: sam-export
+              image: code.sbclab.net/sbc/sam-export:ENGINE_COMMIT      # the overlay sets the tag
+              command: ["/usr/local/bin/sam-export-run"]
+              env:
+                - name: READ_TOKEN
+                  valueFrom: { secretKeyRef: { name: sam-export, key: READ_TOKEN } }
+              envFrom:
+                - configMapRef: { name: sam-export }
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities: { drop: ["ALL"] }
+              resources:
+                requests: { cpu: 100m, memory: 256Mi }
+                limits: { cpu: "1", memory: 1Gi }
+              volumeMounts:
+                - { name: data, mountPath: /data }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: data
+              persistentVolumeClaim: { claimName: sam-export }
+            - name: tmp
+              emptyDir: {}

@@ -326,10 +326,6 @@ collector_hex_escapes([92, 120, A, B|T], [V|R]) :-
     collector_hex_escapes(T, R).
 collector_hex_escapes([C|T], [C|R]) :- collector_hex_escapes(T, R).
 
-collector_hexval(C, V) :- C >= 48, C =< 57, !, V is C - 48.
-collector_hexval(C, V) :- C >= 97, C =< 102, !, V is C - 87.
-collector_hexval(C, V) :- C >= 65, C =< 70, V is C - 55.
-
 % --- network ----------------------------------------------------------------------------
 
 % ip -d -o link show: one line per link, the original line breaks shown as "\":
