@@ -17,7 +17,7 @@ deploy/
 ├── systemd/                     Debian, Ubuntu and NixOS: shared units (one source of truth)
 │   ├── sam-observe.service      oneshot, no network, CAP_SYS_RAWIO, read-only disk devices; starts sam-publish on success
 │   ├── sam-publish.service      oneshot, network to the listed addresses, LoadCredential= for token and key
-│   ├── sam-observe.timer        every 5 minutes, randomized by 60 s, persistent
+│   ├── sam-observe.timer        every 5 minutes, fixed per-host offset up to 240 s, persistent
 │   ├── sam-publish.service.d/
 │   │   └── server.conf.example  IPAddressAllow= of the git server and the name server (edit, install as server.conf)
 │   ├── sysusers.conf            users sam-observe, sam-publish; groups sam-spool and sam-disk

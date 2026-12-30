@@ -4,7 +4,10 @@ Description=sam-observe every five minutes
 
 [Timer]
 OnCalendar=*:0/5
-RandomizedDelaySec=60
+# spread the hosts over the interval so they do not push at once; fixed: the same offset every
+# run on one host, so its runs stay five minutes apart (systemd >= 247)
+RandomizedDelaySec=240
+FixedRandomDelay=yes
 # a missed run (host was off) is not repeated more than once
 Persistent=true
 

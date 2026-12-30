@@ -148,7 +148,7 @@ test_pub_flow :-
                  [D]),
         t_pub_spool('linux-arm64-debian13', []),
         publish_run(Ctx, rejected(Rej)), sub_atom(Rej, _, _, _, 'not a fast-forward'),
-        t_pub_state(Ctx, state(2, C2, _, _)),
+        t_pub_state(Ctx, state(2, C2, _, _)), t_pub_no_pending,
         % a spool of another host is refused
         t_pub_ctx([sign=false, host='host:other', label=other,
                    extra=['protocol.file.allow=always', 'commit.gpgSign=false']], Other),
@@ -171,6 +171,74 @@ test_pub_unreachable_server :-
         publish_run(NoFile, failed(_)),
         t_pub_server(['for-each-ref'], [])
     ).
+
+% --- a push whose outcome is unknown -----------------------------------------------------------
+
+% publish against a server that cannot be reached: the commit stays pending
+t_pub_lost(Fixture, Options, Commit) :-
+    t_pub_spool(Fixture, Options),
+    t_pub_ctx([sign=false, url='file:///nonexistent/server.git',
+               extra=['protocol.file.allow=always', 'commit.gpgSign=false']], Down),
+    publish_run(Down, failed(_)),
+    t_pub_dir(D), atom_concat(D, '/state/pending.json', F),
+    publish_read_state(F, state(_, Commit, _, _)).
+
+% the server took the commit, the publisher did not hear of it
+t_pub_deliver(Commit) :-
+    t_pub_dir(D),
+    t_pub_sh('git --git-dir=~w/state/repo.git push -q ~w/server.git ~w:refs/heads/obs/node-01', [D, D, Commit]).
+
+t_pub_no_pending :-
+    t_pub_dir(D), atom_concat(D, '/state/pending.json', F), \+ file_exists(F).
+
+test_pub_lost_reply :-
+    (   \+ t_pub_has_git -> format("skip test_pub_lost_reply: no git~n", [])
+    ;   t_pub_setup, t_pub_unsigned(Ctx),
+        % the very first push
+        t_pub_lost('linux-minimal', [], C1), t_pub_deliver(C1),
+        publish_run(Ctx, nothing_new),
+        t_pub_state(Ctx, state(1, C1, _, _)), t_pub_no_pending,
+        % a later one, and a newer snapshot goes on top of it
+        t_pub_lost('linux-telemetry', [telemetry], C2), t_pub_deliver(C2),
+        t_pub_spool('linux-arm64-debian13', []),
+        publish_run(Ctx, published(3, C3)),
+        t_pub_server(['rev-list', 'obs/node-01'], [C3, C2, C1]),
+        t_pub_no_pending, t_pub_loose(Ctx, 6),
+        g_assign(collector_tmpdir, 0)
+    ).
+
+% the push never arrived: the same commit is sent again, no sequence number is lost
+test_pub_push_never_arrived :-
+    (   \+ t_pub_has_git -> format("skip test_pub_push_never_arrived: no git~n", [])
+    ;   t_pub_setup, t_pub_unsigned(Ctx),
+        t_pub_spool('linux-minimal', []), publish_run(Ctx, published(1, C1)),
+        t_pub_lost('linux-telemetry', [telemetry], C2),
+        % still unreachable: the pending commit stays, nothing new is built
+        t_pub_lost('linux-arm64-debian13', [], C2),
+        publish_run(Ctx, published(3, C3)),
+        t_pub_server(['rev-list', 'obs/node-01'], [C3, C2, C1]),
+        t_pub_no_pending, t_pub_loose(Ctx, 6),
+        g_assign(collector_tmpdir, 0)
+    ).
+
+% a record that does not follow state.json (a manual repair, damage) is dropped
+test_pub_stale_pending_is_dropped :-
+    (   \+ t_pub_has_git -> format("skip test_pub_stale_pending_is_dropped: no git~n", [])
+    ;   t_pub_setup, t_pub_unsigned(Ctx), t_pub_dir(D),
+        t_pub_spool('linux-minimal', []), publish_run(Ctx, published(1, C1)),
+        t_pub_sh('echo "{\\"seq\\":7,\\"commit\\":\\"~w\\",\\"generated_at\\":\\"x\\",\\"snapshot_sha256\\":\\"x\\"}" > ~w/state/pending.json', [C1, D]),
+        publish_run(Ctx, nothing_new), t_pub_no_pending,
+        t_pub_sh('echo garbage > ~w/state/pending.json', [D]),
+        publish_run(Ctx, nothing_new), t_pub_no_pending,
+        g_assign(collector_tmpdir, 0)
+    ).
+
+test_pub_push_outcome :-
+    publish_push_outcome(r, u, 1, ['!\tc:r\t[remote failure] (remote failed to report status)'], failed(_)),
+    publish_push_outcome(r, u, 128, [], failed(_)),
+    publish_push_outcome(r, u, 1, ['!\tc:r\t[rejected] (fetch first)'], rejected(F)),
+    sub_atom(F, _, _, _, 'not a fast-forward'),
+    publish_push_outcome(r, u, 1, ['!\tc:r\t[remote rejected] (pre-receive hook declined)'], rejected(_)).
 
 % signed with the host key, verified against allowed_signers as the engine will
 test_pub_signed_commit_verifies :-

@@ -21,7 +21,7 @@ collector_platform('Linux', linux).
 collector_platform('FreeBSD', freebsd).
 collector_platform('Darwin', darwin).
 
-collector_version('0.0.0').
+collector_version('0.1.2').
 
 % Commands every platform runs first, before the platform is known (binaries of
 % collector_posix_binary/2).

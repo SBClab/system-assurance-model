@@ -8,7 +8,9 @@
 % binary (observer_config.pl). Push only: a bare repository in STATE/repo.git, the
 % commit built with plumbing (hash-object, mktree, commit-tree, update-ref) on the
 % parent recorded in STATE/state.json, never a clone, fetch, merge or checkout. A
-% rejected push (not a fast-forward) stops the run; nothing is retried by force. After
+% rejected push (not a fast-forward) stops the run; nothing is retried by force. A
+% commit is recorded (STATE/pending.json) before its push; while the outcome is unknown
+% the next run pushes that same commit again, so a lost reply does not stop the host. After
 % a push the repository keeps only the pushed commit (shallow, pruned): its size is
 % bounded however long the observer runs. Exit codes: 0 published or nothing new,
 % 1 rejected or failed (logged on standard error), 2 usage or configuration error.
@@ -85,6 +87,10 @@ publish_run(Ctx, Result) :-
     catch(publish_run_(Ctx, Result), publish(M), Result = failed(M)).
 
 publish_run_(Ctx, Result) :-
+    publish_resume(Ctx, Resume),
+    ( Resume == ok -> publish_spool(Ctx, Result) ; Result = Resume ).
+
+publish_spool(Ctx, Result) :-
     publish_opt(Ctx, spool, Spool),
     collector_spool_read(Spool, Entry),
     (   Entry == none -> Result = nothing_new
@@ -110,13 +116,16 @@ publish_run_(Ctx, Result) :-
 publish_state(Ctx, State) :-
     publish_path(Ctx, 'state.json', F),
     (   \+ file_exists(F) -> State = none
-    ;   collector_read_limited(F, codes(Cs)), collector_codes_lines(Cs, Lines),
-        catch(collector_parse_json(Lines, J), _, fail),
-        json_get(J, seq, Seq), integer(Seq), Seq >= 1, json_get(J, commit, C), json_get(J, generated_at, G),
-        json_get(J, snapshot_sha256, Sha)
-    ->  State = state(Seq, C, G, Sha)
+    ;   publish_read_state(F, State0) -> State = State0
     ;   throw(publish('state.json is unreadable: stop (never guess the parent)'))
     ).
+
+% state.json and pending.json; fails if the file is not such a record
+publish_read_state(F, state(Seq, C, G, Sha)) :-
+    collector_read_limited(F, codes(Cs)), collector_codes_lines(Cs, Lines),
+    catch(collector_parse_json(Lines, J), _, fail),
+    json_get(J, seq, Seq), integer(Seq), Seq >= 1, json_get(J, commit, C), json_get(J, generated_at, G),
+    json_get(J, snapshot_sha256, Sha).
 
 publish_commit(Ctx, R, Snap, State, Result) :-
     publish_repo(Ctx),
@@ -142,19 +151,69 @@ publish_commit(Ctx, R, Snap, State, Result) :-
     (   publish_opt(Ctx, sign, false) -> Sign = [] ; Sign = ['-S'] ),
     append(PArgs, ['-m', Msg], A1), append(['commit-tree'|Sign], [T3|A1], CArgs),
     publish_git1(Ctx, CArgs, '', Commit),
-    atom_concat('refs/heads/obs/', L, Ref),
+    json_get(R, generated_at, G), json_get(R, snapshot_sha256, Sha),
+    Pending = state(Seq, Commit, G, Sha),
+    publish_git1(Ctx, ['update-ref', 'refs/sam/pending', Commit], '', _),   % survives the prune
+    publish_write_state(Ctx, 'pending.json', Pending),
+    publish_ref(Ctx, Ref),
     publish_push(Ctx, Commit, Ref, Push),
-    (   Push == ok
-    ->  publish_git1(Ctx, ['update-ref', Ref, Commit], '', _),
-        publish_path(Ctx, 'repo.git/shallow', Shallow),         % keep only this commit
-        open(Shallow, write, S), write(S, Commit), nl(S), close(S),
-        publish_git1(Ctx, [prune, '--expire=now'], '', _),
-        json_get(R, generated_at, G), json_get(R, snapshot_sha256, Sha),
-        publish_path(Ctx, 'state.json', SF),
-        collector_spool_json(SF, json([seq=Seq, commit=Commit, generated_at=G, snapshot_sha256=Sha])),
-        Result = published(Seq, Commit)
-    ;   Push = rejected(M) -> Result = rejected(M)
-    ;   Push = failed(M), Result = failed(M)
+    (   Push == ok -> publish_promote(Ctx, Pending), Result = published(Seq, Commit)
+    ;   Push = rejected(M) -> publish_drop_pending(Ctx), Result = rejected(M)    % not taken
+    ;   Result = Push                                        % failed(M): outcome unknown
+    ).
+
+publish_ref(Ctx, Ref) :- publish_opt(Ctx, label, L), atom_concat('refs/heads/obs/', L, Ref).
+
+publish_write_state(Ctx, Name, state(Seq, Commit, G, Sha)) :-
+    publish_path(Ctx, Name, F),
+    collector_spool_json(F, json([seq=Seq, commit=Commit, generated_at=G, snapshot_sha256=Sha])).
+
+% the server has the commit: keep only it, record it as the parent of the next one
+publish_promote(Ctx, Pushed) :-
+    Pushed = state(_, Commit, _, _),
+    publish_ref(Ctx, Ref),
+    publish_git1(Ctx, ['update-ref', Ref, Commit], '', _),
+    publish_path(Ctx, 'repo.git/shallow', Shallow),
+    open(Shallow, write, S), write(S, Commit), nl(S), close(S),
+    publish_git1(Ctx, ['update-ref', '-d', 'refs/sam/pending'], '', _),
+    publish_git1(Ctx, [prune, '--expire=now'], '', _),
+    publish_write_state(Ctx, 'state.json', Pushed),
+    publish_drop_pending(Ctx).
+
+publish_drop_pending(Ctx) :-
+    publish_path(Ctx, 'pending.json', F),
+    ( file_exists(F) -> delete_file(F) ; true ),
+    publish_git1(Ctx, ['update-ref', '-d', 'refs/sam/pending'], '', _).
+
+% publish_resume(+Ctx, -Outcome): settle the commit of a push with unknown outcome before
+% anything new is built. ok: nothing pending, or the server has it now. A retry that fails
+% or is refused keeps the record: the server may still be working on the first attempt.
+publish_resume(Ctx, Outcome) :-
+    publish_path(Ctx, 'pending.json', F),
+    (   \+ file_exists(F) -> Outcome = ok
+    ;   publish_state(Ctx, State),
+        publish_repo(Ctx),
+        (   publish_pending(Ctx, F, State, Pending)
+        ->  Pending = state(Seq, Commit, _, _),
+            publish_ref(Ctx, Ref),
+            publish_push(Ctx, Commit, Ref, Push),
+            (   Push == ok
+            ->  publish_promote(Ctx, Pending), Outcome = ok,
+                format(user_error, 'sam-publish: recovered seq ~w, commit ~w~n', [Seq, Commit])
+            ;   Outcome = Push
+            )
+        ;   publish_drop_pending(Ctx), Outcome = ok
+        )
+    ).
+
+% the record is valid only if it is the successor of state.json and its commit is here
+publish_pending(Ctx, File, State, state(Seq, C, G, Sha)) :-
+    publish_read_state(File, state(Seq, C, G, Sha)), atom(C),
+    publish_env(Ctx, Env),
+    publish_git(Ctx, Env, ['cat-file', '-p', C], '', 0, Lines),
+    findall(P, ( member(L, Lines), atom_concat('parent ', P, L) ), Parents),
+    (   State = state(Seq0, Parent, _, _) -> Seq =:= Seq0 + 1, Parents = [Parent]
+    ;   Seq =:= 1, Parents = []
     ).
 
 % the private TMPDIR of git and ssh-keygen (publish_env/2) and of every other program
@@ -177,19 +236,25 @@ publish_repo(Ctx) :-
     open(Tmp, write, S), forall(member(X, Lines), ( write(S, X), nl(S) )), close(S),
     rename_file(Tmp, Ca).
 
-% publish_push(+Ctx, +Commit, +Ref, -Outcome): ok, rejected(M) (not a fast-forward:
-% stop, never merge or force) or failed(M) (network, TLS, pin, authentication)
+% publish_push(+Ctx, +Commit, +Ref, -Outcome): ok, rejected(M) (the server did not take
+% it; not a fast-forward: stop, never merge or force) or failed(M) (network, TLS, pin,
+% authentication, lost reply: the outcome is unknown)
 publish_push(Ctx, Commit, Ref, Outcome) :-
     publish_push_env(Ctx, Env), publish_opt(Ctx, url, U),
     format_to_atom(Spec, '~w:~w', [Commit, Ref]),
     publish_git(Ctx, Env, [push, '--porcelain', U, Spec], '', St, Lines),
+    publish_push_outcome(Ref, U, St, Lines, Outcome).
+
+% only [rejected] and [remote rejected] are refusals; [remote failure] is a lost reply
+publish_push_outcome(Ref, U, St, Lines, Outcome) :-
     (   St == 0 -> Outcome = ok
     ;   member(L, Lines), atom_concat('!', _, L),
-        ( sub_atom(L, _, _, _, 'non-fast-forward') ; sub_atom(L, _, _, _, 'fetch first') )
-    ->  format_to_atom(M, 'push to ~w rejected, not a fast-forward of the remote branch: stopped (~w)', [Ref, L]),
+        ( sub_atom(L, _, _, _, '[rejected]') ; sub_atom(L, _, _, _, '[remote rejected]') )
+    ->  (   ( sub_atom(L, _, _, _, 'non-fast-forward') ; sub_atom(L, _, _, _, 'fetch first') )
+        ->  format_to_atom(M, 'push to ~w rejected, not a fast-forward of the remote branch: stopped (~w)', [Ref, L])
+        ;   format_to_atom(M, 'push to ~w rejected: ~w', [Ref, L])
+        ),
         Outcome = rejected(M)
-    ;   member(L, Lines), atom_concat('!', _, L)
-    ->  format_to_atom(M, 'push to ~w rejected: ~w', [Ref, L]), Outcome = rejected(M)
     ;   format_to_atom(M, 'push to ~w failed: git status ~w (network, TLS, pin or token)', [U, St]),
         Outcome = failed(M)
     ).

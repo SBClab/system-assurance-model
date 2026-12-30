@@ -30,7 +30,7 @@ make tla-check        # needs Java; runs both models below
 | Action | Models |
 |---|---|
 | `Observe(h, op, ok)` | `sam-observe` asked to run `op`, by its schedule or a corrupted configuration. `op` outside `AllowedOps` is refused and runs nothing. `ok = FALSE` is a failed run (error, timeout, oversize, fatal): no snapshot |
-| `Publish(h)` | `sam-publish` commits the spooled snapshot to `obs/<h>`, signed with `h`'s key. A failed push is a `Publish` that does not happen; the spool keeps the snapshot until a newer one replaces it |
+| `Publish(h)` | `sam-publish` commits the spooled snapshot to `obs/<h>`, signed with `h`'s key. A failed push is a `Publish` that does not happen; the spool keeps the snapshot until a newer one replaces it. The model treats a push as atomic: a push the server takes and the publisher does not hear of (retried with the same commit) is not modelled |
 | `Forge(b, p, s, n, g)` | A compromised host or the server pushes a made-up commit to branch `b`: any path, `seq` and time, signed with a key it holds (a compromised host's own) or unsigned |
 | `Replay(f, t, i)` | The server pushes the `i`-th commit of branch `f` again, on branch `t` |
 | `Rewind(b)` | The server drops the head of branch `b` |
